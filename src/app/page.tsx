@@ -574,7 +574,9 @@ export default function SpikePage() {
               {telemetry && (
                 <p className="mt-1 text-xs text-[var(--stage-muted)]">
                   Flushed: {formatBytes(telemetry.flushedBytes)} ({telemetry.flushedFragments}{" "}
-                  chunks) · Dropped: {telemetry.droppedFrames} encoder / {rVfcDrops} preview ·
+                  chunks) · Frames: {telemetry.encodedFrames ?? "—"} · Dropped:{" "}
+                  {telemetry.droppedFrames} encoder / {rVfcDrops} preview
+                  {telemetry.skewMs !== undefined ? ` · Skew: ${telemetry.skewMs} ms` : ""} ·
                   Codec: {telemetry.videoCodec} / {telemetry.audioCodec ?? "none"}
                   {telemetry.usedHeapBytes !== null
                     ? ` · JS heap: ${formatBytes(telemetry.usedHeapBytes)}`

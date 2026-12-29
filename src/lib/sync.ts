@@ -99,17 +99,10 @@ export function normalizeVideoTimestampUs(
     };
   }
 
-  // Clamp timestamp if a subsequent video frame jumps >3 frames from audio
-  // sample count to avoid huge container gaps; frame 0 always stays at 0 us.
-  let emittedTsUs = relVideoUs;
-  if (
-    anchor.lastVideoTsUs >= 0 &&
-    anchor.audioSampleCount > 0 &&
-    Math.abs(skewUs) > MAX_ALLOWED_SKEW_US * 3
-  ) {
-    emittedTsUs = Math.max(anchor.lastVideoTsUs + 1, audioClockUs);
-  }
-
+  // Preserve true relative frame PTS so an encoder startup stall or bursty
+  // capture never jumps lastVideoTsUs forward and triggers a frame-drop spiral.
+  // Report signed skew against the audio master clock for live measurement.
+  const emittedTsUs = relVideoUs;
   const durationUs =
     anchor.lastVideoTsUs >= 0
       ? Math.max(1, emittedTsUs - anchor.lastVideoTsUs)

@@ -244,4 +244,19 @@ if (report.driftCheck && report.driftCheck.passed === false) {
   );
   failed = true;
 }
+function parseRational(r) {
+  if (!r || typeof r !== "string") return 0;
+  const [n, d] = r.split("/").map(Number);
+  return d ? n / d : n || 0;
+}
+
+if (report.video) {
+  const avgFps = parseRational(report.video.avgFrameRate);
+  const rFps = parseRational(report.video.rFrameRate);
+  report.video.avgFpsNumeric = Number(avgFps.toFixed(2));
+  if (rFps > 0 && avgFps < rFps * 0.8) {
+    console.error(`FAIL: avg FPS (${avgFps.toFixed(2)}) is <80% of nominal FPS (${rFps.toFixed(2)})`);
+    failed = true;
+  }
+}
 if (failed) process.exit(1);

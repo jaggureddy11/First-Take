@@ -31,13 +31,17 @@ describe("clock normalization", () => {
     expect(fBack.action).toBe("drop");
   });
 
-  it("clamps runaway video timestamp jumps against audio master clock", () => {
+  it("preserves monotonic video PTS and reports skew without dropping future frames", () => {
     const anchor = createClockAnchor(30, 48_000);
     normalizeAudioTimestampUs(anchor, 0, 48_000); // 1.000 s audio elapsed
     normalizeVideoTimestampUs(anchor, 0);
-    const runaway = normalizeVideoTimestampUs(anchor, 2_000_000); // +1.0 s skew!
-    expect(runaway.action).toBe("emit");
-    expect(runaway.timestampUs).toBe(1_000_000);
+    const f1 = normalizeVideoTimestampUs(anchor, 33_333);
+    const f2 = normalizeVideoTimestampUs(anchor, 66_666);
+    expect(f1.action).toBe("emit");
+    expect(f1.timestampUs).toBe(33_333);
+    expect(f1.skewUs).toBeLessThan(0);
+    expect(f2.action).toBe("emit");
+    expect(f2.timestampUs).toBe(66_666);
   });
 });
 

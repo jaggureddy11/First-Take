@@ -91,6 +91,8 @@ export async function startWebCodecsCapture(
           flushedBytes: msg.flushedBytes,
           flushedFragments: msg.flushedFragments,
           droppedFrames: msg.droppedFrames,
+          encodedFrames: msg.encodedFrames,
+          skewMs: msg.skewMs,
           videoCodec: "avc",
           audioCodec,
           width,

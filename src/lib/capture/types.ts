@@ -10,6 +10,8 @@ export interface LiveTelemetry {
   flushedBytes: number;
   flushedFragments: number;
   droppedFrames: number;
+  encodedFrames?: number;
+  skewMs?: number;
   videoCodec: string;
   audioCodec: string | null;
   width: number;

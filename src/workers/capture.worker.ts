@@ -54,6 +54,8 @@ export type CaptureWorkerOutMessage =
       flushedBytes: number;
       flushedFragments: number;
       droppedFrames: number;
+      encodedFrames: number;
+      skewMs: number;
     }
   | { type: "finalized"; manifest: RecordingSessionManifest }
   | { type: "error"; message: string };
@@ -144,6 +146,8 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
   let flushedBytes = 0;
   let flushedFragments = 0;
   let droppedFrames = 0;
+  let encodedFrames = 0;
+  let lastSkewMs = 0;
   let lastTelemetryMs = 0;
   let pendingManifestWrite: Promise<void> = Promise.resolve();
 
@@ -194,7 +198,7 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
 
   const emitTelemetry = (force = false) => {
     const now = Date.now();
-    if (!force && now - lastTelemetryMs < 500) return;
+    if (!force && now - lastTelemetryMs < 250) return;
     lastTelemetryMs = now;
     const out: CaptureWorkerOutMessage = {
       type: "telemetry",
@@ -202,9 +206,16 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
       flushedBytes,
       flushedFragments,
       droppedFrames,
+      encodedFrames,
+      skewMs: Number(lastSkewMs.toFixed(1)),
     };
     self.postMessage(out);
   };
+
+  // Keep REC clock and stats ticking even if video frames burst or stall.
+  const telemetryTimer = self.setInterval(() => {
+    emitTelemetry(true);
+  }, 500);
 
   const format = new Mp4OutputFormat({
     fastStart: "fragmented",
@@ -280,6 +291,7 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
         }
         try {
           const decision = normalizeVideoTimestampUs(clock, frame.timestamp);
+          lastSkewMs = decision.skewUs / 1000;
           if (decision.action === "drop") {
             droppedFrames += 1;
             continue;
@@ -290,6 +302,7 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
           });
           try {
             await videoSource.add(sample);
+            encodedFrames += 1;
           } finally {
             sample.close();
           }
@@ -385,6 +398,7 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
   } catch (err) {
     fatalErr = err instanceof Error ? err.message : String(err);
   } finally {
+    self.clearInterval(telemetryTimer);
     try {
       videoSource.close();
     } catch {

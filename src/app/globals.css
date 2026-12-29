@@ -1,0 +1,52 @@
+@import "@fontsource/instrument-sans/400.css";
+@import "@fontsource/instrument-sans/500.css";
+@import "@fontsource/instrument-sans/600.css";
+@import "tailwindcss";
+
+:root {
+  /* Light surfaces (library, planning, settings) */
+  --bg-light: #f6f6f7;
+  --surface-light: #ffffff;
+  --text-light: #17181a;
+  --muted-light: #5f6368;
+  --line-light: #dfe0e3;
+
+  /* Dark neutral stage (record and edit) */
+  --stage-bg: #1b1c1e;
+  --stage-surface: #242629;
+  --stage-line: #34373b;
+  --stage-fg: #ededef;
+  --stage-muted: #b0b4ba;
+
+  /* Single signal color: recording state & record button only */
+  --tally-red: #e5322d;
+  --tally-red-hover: #cc2925;
+
+  --font-ui: "Instrument Sans", sans-serif;
+}
+
+html,
+body {
+  background-color: var(--stage-bg);
+  color: var(--stage-fg);
+  font-family: var(--font-ui);
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--stage-fg);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

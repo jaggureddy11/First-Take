@@ -1,0 +1,25 @@
+# Local repo audit clones (untrusted reference data)
+research/
+
+# Dependencies & builds
+node_modules/
+.next/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+
+# Local secrets & runtime data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+data/
+tmp/
+models/
+
+# OS / editor
+.DS_Store
+*.log

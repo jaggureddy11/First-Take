@@ -95,6 +95,35 @@ async function persistManifest(
   await writeTextSync(dir, target, JSON.stringify(manifest));
 }
 
+function pickAvcCodecString(
+  width: number,
+  height: number,
+  frameRate: number,
+): string {
+  const macroblocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+  // Use Constrained Baseline (0x4200) so encoders do not stall waiting on
+  // B-frame reference pools during live capture. Level follows H.264 Table A-1.
+  const level =
+    macroblocks <= 3600
+      ? "1f" // Level 3.1 (up to 720p30)
+      : macroblocks <= 8192
+        ? frameRate > 30
+          ? "2a" // Level 4.2 (1080p60)
+          : "28" // Level 4.0 (1080p30)
+        : frameRate > 30
+          ? "34" // Level 5.2 (4K60)
+          : "33"; // Level 5.1 (4K30)
+  return `avc1.4200${level}`;
+}
+
+function pickVideoBitrate(width: number, height: number): number {
+  const pixels = width * height;
+  if (pixels >= 3840 * 2160) return 24_000_000;
+  if (pixels >= 1920 * 1080) return 8_000_000;
+  if (pixels >= 1280 * 720) return 4_500_000;
+  return 2_000_000;
+}
+
 function cloneAudioWithTimestamp(data: AudioData, timestampUs: number): AudioData {
   const format = data.format;
   if (!format) {
@@ -254,8 +283,11 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
 
   const videoSource = new VideoSampleSource({
     codec: "avc",
-    quality: QUALITY_HIGH,
+    fullCodecString: pickAvcCodecString(msg.width, msg.height, msg.frameRate),
+    bitrate: pickVideoBitrate(msg.width, msg.height),
+    bitrateMode: "variable",
     keyFrameInterval: 1,
+    latencyMode: "realtime",
   });
   output.addVideoTrack(videoSource, { frameRate: msg.frameRate });
 
@@ -272,6 +304,21 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
   self.postMessage({ type: "ready" } satisfies CaptureWorkerOutMessage);
 
   const clock = createClockAnchor(msg.frameRate, msg.sampleRate ?? 48_000);
+  // Wait until both streams have delivered at least one sample before anchoring
+  // T0 so camera/mic startup latency never creates a permanent A/V offset.
+  const expectAudio = Boolean(msg.audioReadable && audioSource);
+  let videoLive = false;
+  let audioLive = !expectAudio;
+  let gateOpen = !expectAudio;
+  const gateDeadlineMs = performance.now() + 1500;
+  const checkGate = () => {
+    if (gateOpen) return true;
+    if ((videoLive && audioLive) || performance.now() >= gateDeadlineMs) {
+      gateOpen = true;
+      return true;
+    }
+    return false;
+  };
 
   const videoLoop = async () => {
     videoReader = msg.videoReadable.getReader();
@@ -290,6 +337,10 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
           break;
         }
         try {
+          videoLive = true;
+          if (!checkGate()) {
+            continue;
+          }
           const decision = normalizeVideoTimestampUs(clock, frame.timestamp);
           lastSkewMs = decision.skewUs / 1000;
           if (decision.action === "drop") {
@@ -339,6 +390,10 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
           break;
         }
         try {
+          audioLive = true;
+          if (!checkGate()) {
+            continue;
+          }
           const { timestampUs } = normalizeAudioTimestampUs(
             clock,
             data.timestamp,

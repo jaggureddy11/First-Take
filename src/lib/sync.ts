@@ -7,6 +7,8 @@
 
 export const DRIFT_PASS_THRESHOLD_MS = 100;
 export const MAX_ALLOWED_SKEW_US = 40_000; // 40 ms (~1.2 frames at 30 fps)
+export const AUDIO_GAP_SNAP_THRESHOLD_US = 25_000; // 25 ms dropped-audio burst threshold
+const AUDIO_GAP_SNAP_MAX_US = 10_000_000; // Guard against bogus epoch resets
 
 export interface ClockAnchor {
   videoOriginUs: number | null;
@@ -43,10 +45,30 @@ export function normalizeAudioTimestampUs(
   anchor: ClockAnchor,
   rawTimestampUs: number,
   numberOfFrames: number,
-): { timestampUs: number; durationUs: number } {
+): { timestampUs: number; durationUs: number; gapFramesInserted: number } {
   if (anchor.audioOriginUs === null) {
     anchor.audioOriginUs = rawTimestampUs;
   }
+  const expectedUs = Math.round(
+    (anchor.audioSampleCount * 1_000_000) / anchor.audioSampleRate,
+  );
+  const relAudioUs = rawTimestampUs - anchor.audioOriginUs;
+  const gapUs = relAudioUs - expectedUs;
+  let gapFramesInserted = 0;
+
+  // If the audio track genuinely dropped chunks (> 25 ms forward jump), advance
+  // the sample cursor so Mediabunny pads exact silence instead of shifting audio
+  // permanently ahead of video. Ignore tiny jitter and negative/huge epoch jumps.
+  if (gapUs > AUDIO_GAP_SNAP_THRESHOLD_US && gapUs < AUDIO_GAP_SNAP_MAX_US) {
+    const targetSampleCount = Math.round(
+      (relAudioUs * anchor.audioSampleRate) / 1_000_000,
+    );
+    if (targetSampleCount > anchor.audioSampleCount) {
+      gapFramesInserted = targetSampleCount - anchor.audioSampleCount;
+      anchor.audioSampleCount = targetSampleCount;
+    }
+  }
+
   const timestampUs = Math.round(
     (anchor.audioSampleCount * 1_000_000) / anchor.audioSampleRate,
   );
@@ -58,6 +80,7 @@ export function normalizeAudioTimestampUs(
   return {
     timestampUs,
     durationUs: Math.max(1, nextTsUs - timestampUs),
+    gapFramesInserted,
   };
 }
 

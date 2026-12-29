@@ -13,8 +13,20 @@ describe("clock normalization", () => {
     const anchor = createClockAnchor(30, 48_000);
     const a1 = normalizeAudioTimestampUs(anchor, 9_500_000, 960);
     const a2 = normalizeAudioTimestampUs(anchor, 9_525_123, 960);
-    expect(a1).toEqual({ timestampUs: 0, durationUs: 20_000 });
-    expect(a2).toEqual({ timestampUs: 20_000, durationUs: 20_000 });
+    expect(a1).toEqual({ timestampUs: 0, durationUs: 20_000, gapFramesInserted: 0 });
+    expect(a2).toEqual({ timestampUs: 20_000, durationUs: 20_000, gapFramesInserted: 0 });
+  });
+
+  it("advances audio sample cursor when a dropped burst exceeds 25 ms", () => {
+    const anchor = createClockAnchor(30, 48_000);
+    normalizeAudioTimestampUs(anchor, 1_000_000, 960); // 0..20 ms
+    const afterDrop = normalizeAudioTimestampUs(anchor, 1_120_000, 960); // 100 ms gap
+    expect(afterDrop.timestampUs).toBe(120_000);
+    expect(afterDrop.gapFramesInserted).toBe(4_800);
+    // Negative epoch resets must not rewind or break the monotonic cursor.
+    const afterReset = normalizeAudioTimestampUs(anchor, 50_000, 960);
+    expect(afterReset.timestampUs).toBe(140_000);
+    expect(afterReset.gapFramesInserted).toBe(0);
   });
 
   it("normalizes video timestamps to T0 and drops non-monotonic frames", () => {

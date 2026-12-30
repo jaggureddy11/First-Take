@@ -34,10 +34,10 @@ export const LANGUAGE_OPTIONS: readonly LanguageMeta[] = [
   {
     id: "hinglish",
     label: "Hinglish (Roman)",
-    whisperCode: "hi",
+    whisperCode: "en",
     testedOnRealClips: false,
     romanScript: true,
-    note: "Uses Oriserve Whisper-Hindi2Hinglish-Apex (Apache-2.0). Roman script output; English words keep English spelling.",
+    note: "Uses Oriserve Whisper-Hindi2Hinglish-Apex (Apache-2.0, -l en). Roman script output; untested on a real Hinglish clip yet.",
   },
   {
     id: "tenglish",

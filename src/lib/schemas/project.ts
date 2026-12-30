@@ -52,7 +52,7 @@ export const SourceMediaSchema = z.object({
   channels: z.number().int().positive().nullable().default(null),
   videoCodec: z.string().min(1),
   audioCodec: z.string().nullable().default(null),
-  captureMode: z.enum(["camera", "screen", "camera-screen"]).default("camera"),
+  captureMode: z.enum(["camera", "screen", "camera-screen", "import"]).default("camera"),
   opfsSessionId: z.string().nullable().default(null),
   uploadedAtIso: z.string().datetime(),
   markers: z.array(SectionMarkerSchema).default([]),

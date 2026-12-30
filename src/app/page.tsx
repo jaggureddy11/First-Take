@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { APP_CONFIG } from "@/lib/config/app";
 import { opfsStorage } from "@/lib/opfs-storage";
 import type { RecoverableSessionSummary } from "@/lib/providers/storage";
@@ -55,6 +55,9 @@ export default function HomeLibraryPage() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [importing, setImporting] = useState<{ pct: number; stage: string } | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadLibrary = useCallback(async () => {
     setLoading(true);
@@ -141,24 +144,128 @@ export default function HomeLibraryPage() {
     }
   };
 
+  const handleImportVideo = (file: File | undefined | null) => {
+    if (!file || importing) return;
+    setError(null);
+    setImporting({ pct: 2, stage: `Uploading ${file.name}…` });
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/projects/import", true);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("x-firsttake-filename", encodeURIComponent(file.name));
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(90, Math.round((ev.loaded / ev.total) * 90));
+        setImporting({
+          pct,
+          stage: pct >= 90 ? "Preparing video for editing…" : `Uploading ${file.name}…`,
+        });
+      }
+    };
+    xhr.upload.onload = () => {
+      setImporting({ pct: 92, stage: "Preparing video for editing…" });
+    };
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || "{}") as { project?: Project; error?: string };
+        if (xhr.status >= 200 && xhr.status < 300 && data.project) {
+          setImporting({ pct: 100, stage: "Opening editor…" });
+          window.location.href = `/projects/${data.project.id}/edit`;
+        } else {
+          setImporting(null);
+          setError(data.error || `Import failed (${xhr.status}).`);
+        }
+      } catch {
+        setImporting(null);
+        setError("Import failed unexpectedly.");
+      }
+    };
+    xhr.onerror = () => {
+      setImporting(null);
+      setError("Network error while importing video.");
+    };
+    xhr.send(file);
+  };
+
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--bg-light)] text-[var(--text-light)]">
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragActive) setDragActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragActive(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragActive(false);
+        const f = e.dataTransfer.files?.[0];
+        if (f) handleImportVideo(f);
+      }}
+      className="relative flex min-h-screen flex-col bg-[var(--bg-light)] text-[var(--text-light)]"
+    >
+      {dragActive && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[var(--text-light)]/15">
+          <div className="rounded-lg border-2 border-dashed border-[var(--text-light)] bg-[var(--surface-light)] px-8 py-6 text-sm font-medium">
+            Drop a video (MP4, MOV, WebM, MKV) to open in the editor
+          </div>
+        </div>
+      )}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-msvideo,.mp4,.mov,.m4v,.webm,.mkv,.avi"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) handleImportVideo(f);
+        }}
+      />
       <header className="border-b border-[var(--line-light)] bg-[var(--surface-light)]">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-6">
           <div className="flex items-baseline gap-3">
             <span className="text-base font-semibold tracking-tight">{APP_CONFIG.name}</span>
             <span className="text-xs text-[var(--muted-light)]">Local video studio</span>
           </div>
-          <Link
-            href="/start"
-            className="rounded bg-[var(--text-light)] px-4 py-2 text-sm font-medium text-[var(--surface-light)] hover:opacity-90"
-          >
-            New project
-          </Link>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={Boolean(importing)}
+              onClick={() => fileInputRef.current?.click()}
+              className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-4 py-2 text-sm font-medium text-[var(--text-light)] hover:border-[var(--text-light)] disabled:opacity-50"
+            >
+              {importing ? `${importing.pct}%` : "Import video"}
+            </button>
+            <Link
+              href="/start"
+              className="rounded bg-[var(--text-light)] px-4 py-2 text-sm font-medium text-[var(--surface-light)] hover:opacity-90"
+            >
+              New project
+            </Link>
+          </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-5xl px-6 py-10 space-y-6">
+        {importing && (
+          <section
+            aria-live="polite"
+            className="space-y-2 rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-5 py-4"
+          >
+            <div className="flex items-center justify-between text-xs font-medium">
+              <span>{importing.stage}</span>
+              <span className="tabular-nums">{importing.pct}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-light)]">
+              <div
+                className="h-full rounded-full bg-[var(--text-light)] transition-all duration-200 ease-out"
+                style={{ width: `${Math.max(4, importing.pct)}%` }}
+              />
+            </div>
+          </section>
+        )}
         {recoverable.length > 0 && (
           <section
             aria-live="polite"

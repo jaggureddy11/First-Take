@@ -96,6 +96,9 @@ export default function SpikePage() {
   const lastSampleSecRef = useRef<number>(-1);
   const [playbackTime, setPlaybackTime] = useState({ current: 0, duration: 0 });
   const [rVfcDrops, setRVfcDrops] = useState(0);
+  const [rVfcTotal, setRVfcTotal] = useState(0);
+  const [tabHiddenDuringTake, setTabHiddenDuringTake] = useState(false);
+  const [tabHiddenEvents, setTabHiddenEvents] = useState(0);
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -212,25 +215,60 @@ export default function SpikePage() {
     };
   }, [openStream, refreshSessions, setBudget, setCapabilities, setPhase, stopPreviewStream]);
 
-  // Track preview dropped frames via requestVideoFrameCallback if available.
+  // Track per-take preview dropped/total frames (baselined at recording start)
+  // and whether the tab became hidden during the take.
   useEffect(() => {
+    if (phase !== "recording") return;
+
     const video = previewRef.current as
       | (HTMLVideoElement & {
           requestVideoFrameCallback?: (cb: () => void) => number;
           cancelVideoFrameCallback?: (id: number) => void;
-          getVideoPlaybackQuality?: () => { droppedVideoFrames: number };
+          getVideoPlaybackQuality?: () => {
+            droppedVideoFrames: number;
+            totalVideoFrames: number;
+          };
         })
       | null;
-    if (!video || phase !== "recording" || !video.requestVideoFrameCallback) return;
-    let rafId = 0;
-    const tick = () => {
-      const q = video.getVideoPlaybackQuality?.();
-      if (q) setRVfcDrops(q.droppedVideoFrames);
-      rafId = video.requestVideoFrameCallback!(tick);
+
+    const startQuality = video?.getVideoPlaybackQuality?.();
+    const baseDropped = startQuality?.droppedVideoFrames ?? 0;
+    const baseTotal = startQuality?.totalVideoFrames ?? 0;
+
+    const syncQuality = () => {
+      const q = video?.getVideoPlaybackQuality?.();
+      if (!q) return;
+      setRVfcDrops(Math.max(0, q.droppedVideoFrames - baseDropped));
+      setRVfcTotal(Math.max(0, q.totalVideoFrames - baseTotal));
     };
-    rafId = video.requestVideoFrameCallback(tick);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        setTabHiddenDuringTake(true);
+        setTabHiddenEvents((n) => n + 1);
+      }
+    };
+    if (document.visibilityState === "hidden") {
+      setTabHiddenDuringTake(true);
+      setTabHiddenEvents(1);
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    let rafId = 0;
+    if (video?.requestVideoFrameCallback) {
+      const tick = () => {
+        syncQuality();
+        rafId = video.requestVideoFrameCallback!(tick);
+      };
+      rafId = video.requestVideoFrameCallback(tick);
+    }
+
     return () => {
-      video.cancelVideoFrameCallback?.(rafId);
+      syncQuality();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (rafId && video?.cancelVideoFrameCallback) {
+        video.cancelVideoFrameCallback(rafId);
+      }
     };
   }, [phase]);
 
@@ -252,6 +290,9 @@ export default function SpikePage() {
     setTelemetry(null);
     clearSamples();
     setRVfcDrops(0);
+    setRVfcTotal(0);
+    setTabHiddenDuringTake(false);
+    setTabHiddenEvents(0);
     lastSampleSecRef.current = -1;
     setLastFinalized(null);
 
@@ -422,6 +463,9 @@ export default function SpikePage() {
       actualSettings,
       samples,
       rVfcDrops,
+      rVfcTotal,
+      tabHiddenDuringTake,
+      tabHiddenEvents,
       gpuMetrics: "not measured",
       exportedAtIso: new Date().toISOString(),
     };

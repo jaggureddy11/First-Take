@@ -17,8 +17,11 @@ test-results/
 *.pem
 *.key
 data/
+.firsttake-data/
 tmp/
 models/
+bin/
+public/mediapipe/wasm/
 
 # OS / editor
 .DS_Store

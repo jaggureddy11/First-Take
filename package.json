@@ -20,6 +20,11 @@
   },
   "dependencies": {
     "@fontsource/instrument-sans": "6.0.0",
+    "@fontsource/noto-sans-devanagari": "6.0.0",
+    "@fontsource/noto-sans-kannada": "6.0.0",
+    "@fontsource/noto-sans-tamil": "6.0.0",
+    "@fontsource/noto-sans-telugu": "6.0.0",
+    "@mediapipe/tasks-vision": "1.5.0",
     "mediabunny": "1.66.8",
     "next": "16.5.3",
     "react": "19.3.1",

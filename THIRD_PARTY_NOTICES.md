@@ -15,6 +15,11 @@ external tools used by this project.
 | `zustand` | `5.1.1` | `MIT` | Client state management |
 | `mediabunny` | `1.66.8` | `MPL-2.0` | Used unmodified as an npm dependency (no modifications to MPL files) |
 | `@fontsource/instrument-sans` | `6.0.0` | `OFL-1.1` | UI typeface (Latin) |
+| `@fontsource/noto-sans-devanagari` | `6.0.0` | `OFL-1.1` | Indic script fallback (Hindi) |
+| `@fontsource/noto-sans-kannada` | `6.0.0` | `OFL-1.1` | Indic script fallback (Kannada) |
+| `@fontsource/noto-sans-telugu` | `6.0.0` | `OFL-1.1` | Indic script fallback (Telugu) |
+| `@fontsource/noto-sans-tamil` | `6.0.0` | `OFL-1.1` | Indic script fallback (Tamil) |
+| `@mediapipe/tasks-vision` | `1.5.0` | `Apache-2.0` | On-device face landmark checks (Setup coach) |
 | `vitest` | `5.1.2` | `MIT` | Unit tests (dev) |
 | `@playwright/test` | `1.66.1` | `Apache-2.0` | E2E regression tests (dev) |
 
@@ -58,6 +63,17 @@ Current transitive package under `BlueOak-1.0.0`:
   `GPL-3.0-or-later` (`--enable-gpl --enable-version3`). See
   `docs/FFMPEG_AND_CODECS.md` for Docker redistribution obligations and H.264/AAC
   patent notices.
+- **`whisper.cpp` (`whisper-cli` `1.9.6`)**: `MIT` license. Compiled from audited
+  source into git-ignored `bin/` and invoked as a separate subprocess.
+- **`ollama` (`0.40.26`)**: `MIT` license. Official prebuilt release binary
+  placed in git-ignored `bin/` and invoked over loopback HTTP (`127.0.0.1:11434`).
+
+## Local Downloaded Model Weights (git-ignored `models/`)
+
+- `ggml-base.bin` (`141 MB`, `MIT`, `https://huggingface.co/ggerganov/whisper.cpp`)
+- `ggml-large-v3-turbo-q5_0.bin` (`547 MB`, `MIT`, `https://huggingface.co/ggerganov/whisper.cpp`)
+- `face_landmarker.task` (`3.6 MB`, `Apache-2.0`, Google MediaPipe)
+- `qwen3:4b` (`~2.5 GB`, `Apache-2.0`, Ollama library / Qwen)
 
 ## Borrowed Modules
 

@@ -25,11 +25,14 @@ Read these before planning any feature:
 - CI must run typecheck, tests, build, and a license check that fails on disallowed packages **and** `gsap` imports/CDN URLs.
 
 ## How you work
-- Plan first. For each phase, write an implementation plan and wait for approval before coding.
-- Build one phase at a time. A phase is done only when its acceptance tests pass in a real Chrome window and you show the evidence.
+> Aligned with `docs/GOAL.md` (30 Dec 2026): where `docs/GOAL.md` conflicts with this file or `docs/SPEC.md` on process (approvals, phase order, testing), `docs/GOAL.md` wins. Product, license, and safety rules remain in full effect.
+- Do not ask for plan approval, confirmation between stages, or routine choices. Decide, record in `docs/DECISIONS.md`, and keep `docs/PROGRESS.md` updated after every meaningful step.
+- Pre-approved per `docs/GOAL.md`: additive data-model changes; dependencies that pass `pnpm check:licenses`; installing Ollama, PostgreSQL, and FFmpeg; permissively licensed model and font downloads up to 10 GB total (listed with exact size, source, and license).
+- **Still stop and ask before:** adding a paid service; any license violation; deleting or rewriting user recordings/data; `sudo` or host changes beyond the installs above; pushing, publishing, or deploying anything.
+- Work in stage order (`A → G` in `docs/GOAL.md`): build a thin working path, test it, then polish. Commit whenever checks are green and tag each finished stage.
 - Before using any library or API, check its current official docs. Pin exact versions. Record the choice and license in `docs/DECISIONS.md`.
-- Never fake a feature. No mock AI responses, placeholder metrics, or buttons that do nothing. If something is blocked, say so.
-- Ask before adding a paid service, a new dependency with a restrictive license, downloading multi-GB model weights, or changing the data model.
+- Never fake a feature. No mock AI responses, placeholder metrics, or buttons that do nothing. If something is blocked, log why in `docs/PROGRESS.md` and continue with the rest.
+- After three failed attempts at one problem, document what you tried, isolate it behind its interface, and move on; come back once.
 - Small commits, one concern each.
 
 ## Engineering

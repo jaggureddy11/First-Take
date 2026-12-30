@@ -1,0 +1,50 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - NEXT_PUBLIC_APP_NAME=firsttake
+      - FIRSTTAKE_DATA_DIR=/app/.firsttake-data
+      - FIRSTTAKE_MODELS_DIR=/app/models
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=qwen3:4b
+      - CHROME_PATH=/usr/bin/chromium
+    volumes:
+      - ./data:/app/.firsttake-data
+      - ./models:/app/models
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.40.26
+    profiles: ["ai"]
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ./models/ollama:/root/.ollama
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["db"]
+    environment:
+      POSTGRES_USER: firsttake
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-firsttake_local_dev}
+      POSTGRES_DB: firsttake
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.59
+    profiles: ["s3"]
+    command: "server -s3 -dir=/data"
+    volumes:
+      - s3data:/data
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  s3data:

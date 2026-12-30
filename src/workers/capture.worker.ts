@@ -2,15 +2,14 @@
 
 import {
   AppendOnlyStreamTarget,
-  AudioSample,
-  AudioSampleSource,
+  EncodedAudioPacketSource,
+  EncodedPacket,
+  EncodedVideoPacketSource,
   Mp4OutputFormat,
   Output,
-  QUALITY_HIGH,
-  VideoSample,
-  VideoSampleSource,
   type AudioCodec,
 } from "mediabunny";
+import type { AvcProfileId } from "@/lib/capture/types";
 import { APP_CONFIG } from "@/lib/config/app";
 import {
   createClockAnchor,
@@ -33,6 +32,7 @@ export interface CaptureWorkerStartMessage {
   sampleRate: number | null;
   channels: number | null;
   audioCodec: AudioCodec | null;
+  avcProfile?: AvcProfileId;
 }
 
 export interface CaptureWorkerStopMessage {
@@ -99,10 +99,11 @@ function pickAvcCodecString(
   width: number,
   height: number,
   frameRate: number,
+  profile: AvcProfileId = "high",
 ): string {
   const macroblocks = Math.ceil(width / 16) * Math.ceil(height / 16);
-  // Use Constrained Baseline (0x4200) so encoders do not stall waiting on
-  // B-frame reference pools during live capture. Level follows H.264 Table A-1.
+  // Level follows H.264 Table A-1. Default to High (0x6400); keep Constrained
+  // Baseline (0x4200) selectable as a fallback if High stalls on real hardware.
   const level =
     macroblocks <= 3600
       ? "1f" // Level 3.1 (up to 720p30)
@@ -113,7 +114,8 @@ function pickAvcCodecString(
         : frameRate > 30
           ? "34" // Level 5.2 (4K60)
           : "33"; // Level 5.1 (4K30)
-  return `avc1.4200${level}`;
+  const profilePrefix = profile === "baseline" ? "4200" : "6400";
+  return `avc1.${profilePrefix}${level}`;
 }
 
 function pickVideoBitrate(width: number, height: number): number {
@@ -178,7 +180,9 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
   let encodedFrames = 0;
   let lastSkewMs = 0;
   let lastTelemetryMs = 0;
+  let fatalErr: string | null = null;
   let pendingManifestWrite: Promise<void> = Promise.resolve();
+  let muxChain: Promise<void> = Promise.resolve();
 
   const nowIso = new Date().toISOString();
   let manifest: RecordingSessionManifest = {
@@ -241,7 +245,6 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
     self.postMessage(out);
   };
 
-  // Keep REC clock and stats ticking even if video frames burst or stall.
   const telemetryTimer = self.setInterval(() => {
     emitTelemetry(true);
   }, 500);
@@ -250,7 +253,6 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
     fastStart: "fragmented",
     minimumFragmentDuration: 1,
     onMdat: () => {
-      // Flush immediately once a complete moof+mdat fragment is written.
       try {
         dataHandle.flush();
         flushedBytes = dataHandle.getSize();
@@ -281,49 +283,164 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
   const target = new AppendOnlyStreamTarget(writable);
   const output = new Output({ format, target });
 
-  const videoSource = new VideoSampleSource({
-    codec: "avc",
-    fullCodecString: pickAvcCodecString(msg.width, msg.height, msg.frameRate),
-    bitrate: pickVideoBitrate(msg.width, msg.height),
-    bitrateMode: "variable",
-    keyFrameInterval: 1,
-    latencyMode: "realtime",
-  });
+  const videoSource = new EncodedVideoPacketSource("avc");
   output.addVideoTrack(videoSource, { frameRate: msg.frameRate });
 
-  let audioSource: AudioSampleSource | null = null;
-  if (msg.audioReadable && msg.audioCodec) {
-    audioSource = new AudioSampleSource({
-      codec: msg.audioCodec,
-      quality: QUALITY_HIGH,
-    });
+  const expectAudio = Boolean(msg.audioReadable && msg.audioCodec);
+  let audioSource: EncodedAudioPacketSource | null = null;
+  if (expectAudio && msg.audioCodec) {
+    audioSource = new EncodedAudioPacketSource(msg.audioCodec);
     output.addAudioTrack(audioSource);
   }
 
   await output.start();
+
+  // Pre-configure encoders BEFORE reading from MediaStreamTrackProcessor so lazy
+  // encoder init never stalls the audio loop or drops initial chunks after T0.
+  const avcProfile: AvcProfileId = msg.avcProfile ?? "high";
+  const videoCodecString = pickAvcCodecString(
+    msg.width,
+    msg.height,
+    msg.frameRate,
+    avcProfile,
+  );
+  const videoConfig: VideoEncoderConfig = {
+    codec: videoCodecString,
+    width: msg.width,
+    height: msg.height,
+    bitrate: pickVideoBitrate(msg.width, msg.height),
+    bitrateMode: "variable",
+    framerate: msg.frameRate,
+    latencyMode: "realtime",
+    alpha: "discard",
+    avc: { format: "avc" },
+  };
+  const vSupport = await VideoEncoder.isConfigSupported(videoConfig);
+  if (!vSupport.supported) {
+    throw new Error(
+      `Unsupported VideoEncoder config (${videoCodecString}, ${msg.width}x${msg.height} @ ${msg.frameRate} fps)`,
+    );
+  }
+
+  // Warm up the browser's H.264 encoder process before starting the live clock
+  // so cold-start session creation (~500–700 ms on 4K CPU) cannot starve audio
+  // or inject a startup gap after T0.
+  try {
+    const warmCanvas = new OffscreenCanvas(msg.width, msg.height);
+    const warmCtx = warmCanvas.getContext("2d");
+    if (warmCtx) {
+      warmCtx.fillRect(0, 0, msg.width, msg.height);
+      const warmEnc = new VideoEncoder({
+        output: () => {},
+        error: () => {},
+      });
+      warmEnc.configure(videoConfig);
+      const warmFrame = new VideoFrame(warmCanvas, { timestamp: 0, duration: 50_000 });
+      warmEnc.encode(warmFrame, { keyFrame: true });
+      warmFrame.close();
+      await warmEnc.flush();
+      warmEnc.close();
+    }
+  } catch {
+    // Non-fatal: real encoder below will still run and surface any config error.
+  }
+
+  const videoEncoder = new VideoEncoder({
+    output: (chunk, meta) => {
+      const packet = EncodedPacket.fromEncodedChunk(chunk);
+      muxChain = muxChain
+        .then(() => videoSource.add(packet, meta))
+        .catch((err) => {
+          fatalErr ??= err instanceof Error ? err.message : String(err);
+        });
+    },
+    error: (err) => {
+      fatalErr ??= err.message || "VideoEncoder error";
+    },
+  });
+  videoEncoder.configure(videoConfig);
+
+  let audioEncoder: AudioEncoder | null = null;
+  if (expectAudio && msg.audioCodec && audioSource) {
+    const audioConfig: AudioEncoderConfig = {
+      codec: msg.audioCodec === "aac" ? "mp4a.40.2" : "opus",
+      sampleRate: msg.sampleRate ?? 48_000,
+      numberOfChannels: msg.channels ?? 1,
+      bitrate: 192_000,
+      ...(msg.audioCodec === "aac" ? { aac: { format: "aac" } } : {}),
+    };
+    const aSupport = await AudioEncoder.isConfigSupported(audioConfig);
+    if (!aSupport.supported) {
+      throw new Error(
+        `Unsupported AudioEncoder config (${audioConfig.codec}, ${audioConfig.sampleRate} Hz, ${audioConfig.numberOfChannels} ch)`,
+      );
+    }
+    // Warm up the audio encoder alongside video before opening the live T0 gate.
+    try {
+      const ch = audioConfig.numberOfChannels;
+      const sr = audioConfig.sampleRate;
+      const warmAudio = new AudioData({
+        format: "f32-planar",
+        sampleRate: sr,
+        numberOfFrames: 1024,
+        numberOfChannels: ch,
+        timestamp: 0,
+        data: new Float32Array(1024 * ch),
+      });
+      const warmAEnc = new AudioEncoder({ output: () => {}, error: () => {} });
+      warmAEnc.configure(audioConfig);
+      warmAEnc.encode(warmAudio);
+      warmAudio.close();
+      await warmAEnc.flush();
+      warmAEnc.close();
+    } catch {
+      // Non-fatal: real audio encoder below will still run.
+    }
+    const activeAudioSource = audioSource;
+    audioEncoder = new AudioEncoder({
+      output: (chunk, meta) => {
+        const packet = EncodedPacket.fromEncodedChunk(chunk);
+        muxChain = muxChain
+          .then(() => activeAudioSource.add(packet, meta))
+          .catch((err) => {
+            fatalErr ??= err instanceof Error ? err.message : String(err);
+          });
+      },
+      error: (err) => {
+        fatalErr ??= err.message || "AudioEncoder error";
+      },
+    });
+    audioEncoder.configure(audioConfig);
+  }
+
   self.postMessage({ type: "ready" } satisfies CaptureWorkerOutMessage);
 
   const clock = createClockAnchor(msg.frameRate, msg.sampleRate ?? 48_000);
-  // Wait until both streams have delivered at least one sample before anchoring
-  // T0 so camera/mic startup latency never creates a permanent A/V offset.
-  const expectAudio = Boolean(msg.audioReadable && audioSource);
-  let videoLive = false;
+  const frameDurationMs = 1000 / Math.max(1, msg.frameRate);
+
+  // Flush any initial buffered backlog (require 3 consecutive real-time video
+  // frames AND live audio) so T0 anchors when BOTH streams are delivering
+  // live samples in real time (zero stale buffered frames, zero hard-coded offset).
+  let settledVideoCount = 0;
+  let videoSettled = false;
   let audioLive = !expectAudio;
+  let lastVideoWallMs = 0;
   let gateOpen = !expectAudio;
-  const gateDeadlineMs = performance.now() + 1500;
-  const checkGate = () => {
+  const gateDeadlineMs = performance.now() + 2000;
+  const canAnchor = () => {
     if (gateOpen) return true;
-    if ((videoLive && audioLive) || performance.now() >= gateDeadlineMs) {
+    if ((videoSettled && audioLive) || performance.now() >= gateDeadlineMs) {
       gateOpen = true;
       return true;
     }
     return false;
   };
 
+  let lastKeyFrameTsUs = -1;
   const videoLoop = async () => {
     videoReader = msg.videoReadable.getReader();
     try {
-      while (!stopRequested) {
+      while (!stopRequested && !fatalErr) {
         const { value: frame, done } = await videoReader.read();
         if (done) {
           if (!stopRequested) {
@@ -337,8 +454,22 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
           break;
         }
         try {
-          videoLive = true;
-          if (!checkGate()) {
+          const nowMs = performance.now();
+          if (!videoSettled) {
+            if (lastVideoWallMs > 0) {
+              if (nowMs - lastVideoWallMs >= frameDurationMs * 0.5) {
+                settledVideoCount += 1;
+                if (settledVideoCount >= 3) {
+                  videoSettled = true;
+                }
+              } else {
+                // Burst frame from pre-start buffer — reset counter.
+                settledVideoCount = 0;
+              }
+            }
+            lastVideoWallMs = nowMs;
+          }
+          if (!canAnchor()) {
             continue;
           }
           const decision = normalizeVideoTimestampUs(clock, frame.timestamp);
@@ -347,15 +478,25 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
             droppedFrames += 1;
             continue;
           }
-          const sample = new VideoSample(frame, {
-            timestamp: decision.timestampUs / 1_000_000,
-            duration: decision.durationUs / 1_000_000,
+          const needsKeyFrame =
+            lastKeyFrameTsUs < 0 || decision.timestampUs - lastKeyFrameTsUs >= 1_000_000;
+          if (needsKeyFrame) lastKeyFrameTsUs = decision.timestampUs;
+
+          const encodedFrame = new VideoFrame(frame, {
+            timestamp: decision.timestampUs,
+            duration: decision.durationUs,
           });
           try {
-            await videoSource.add(sample);
+            videoEncoder.encode(encodedFrame, { keyFrame: needsKeyFrame });
             encodedFrames += 1;
           } finally {
-            sample.close();
+            encodedFrame.close();
+          }
+
+          if (videoEncoder.encodeQueueSize >= 4) {
+            await new Promise<void>((resolve) => {
+              videoEncoder.addEventListener("dequeue", () => resolve(), { once: true });
+            });
           }
           emitTelemetry(false);
         } finally {
@@ -373,10 +514,11 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
   };
 
   const audioLoop = async () => {
-    if (!msg.audioReadable || !audioSource) return;
+    if (!msg.audioReadable || !audioEncoder) return;
+    const activeAudioEncoder = audioEncoder;
     audioReader = msg.audioReadable.getReader();
     try {
-      while (!stopRequested) {
+      while (!stopRequested && !fatalErr) {
         const { value: data, done } = await audioReader.read();
         if (done) {
           if (!stopRequested) {
@@ -391,7 +533,7 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
         }
         try {
           audioLive = true;
-          if (!checkGate()) {
+          if (!canAnchor()) {
             continue;
           }
           const { timestampUs } = normalizeAudioTimestampUs(
@@ -400,12 +542,15 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
             data.numberOfFrames,
           );
           const normalized = cloneAudioWithTimestamp(data, timestampUs);
-          const sample = new AudioSample(normalized);
           try {
-            await audioSource.add(sample);
+            activeAudioEncoder.encode(normalized);
           } finally {
-            sample.close();
             normalized.close();
+          }
+          if (activeAudioEncoder.encodeQueueSize >= 8) {
+            await new Promise<void>((resolve) => {
+              activeAudioEncoder.addEventListener("dequeue", () => resolve(), { once: true });
+            });
           }
         } finally {
           data.close();
@@ -440,20 +585,35 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
     return finalizePromise;
   };
 
-  // Wire worker stop handler for this active session.
   self.onmessage = (ev: MessageEvent<CaptureWorkerInMessage>) => {
     if (ev.data.type === "stop") {
       void requestFinalize(ev.data);
     }
   };
 
-  let fatalErr: string | null = null;
   try {
     await Promise.all([videoLoop(), audioLoop()]);
   } catch (err) {
     fatalErr = err instanceof Error ? err.message : String(err);
   } finally {
     self.clearInterval(telemetryTimer);
+    try {
+      if (videoEncoder.state !== "closed") {
+        await videoEncoder.flush();
+        videoEncoder.close();
+      }
+    } catch (err) {
+      fatalErr ??= err instanceof Error ? err.message : String(err);
+    }
+    try {
+      if (audioEncoder && audioEncoder.state !== "closed") {
+        await audioEncoder.flush();
+        audioEncoder.close();
+      }
+    } catch (err) {
+      fatalErr ??= err instanceof Error ? err.message : String(err);
+    }
+    await muxChain;
     try {
       videoSource.close();
     } catch {

@@ -8,7 +8,7 @@ import type {
   RecoverableSessionSummary,
   StorageBudget,
 } from "@/lib/providers/storage";
-import type { LiveTelemetry } from "@/lib/capture/types";
+import type { AvcProfileId, LiveTelemetry } from "@/lib/capture/types";
 
 export type AppPhase =
   | "loading"
@@ -36,6 +36,7 @@ interface SpikeState {
   capabilities: CaptureCapabilities | null;
   budget: StorageBudget | null;
   pipeline: PipelineId;
+  avcProfile: AvcProfileId;
   takeMode: TakeMode;
   videoDevices: MediaDeviceInfo[];
   audioDevices: MediaDeviceInfo[];
@@ -62,6 +63,7 @@ interface SpikeState {
   setCapabilities: (caps: CaptureCapabilities) => void;
   setBudget: (budget: StorageBudget) => void;
   setPipeline: (pipeline: PipelineId) => void;
+  setAvcProfile: (profile: AvcProfileId) => void;
   setTakeMode: (mode: TakeMode) => void;
   setDevices: (video: MediaDeviceInfo[], audio: MediaDeviceInfo[]) => void;
   setSelectedVideoId: (id: string) => void;
@@ -82,6 +84,7 @@ export const useSpikeStore = create<SpikeState>((set, get) => ({
   capabilities: null,
   budget: null,
   pipeline: "webcodecs-mediabunny",
+  avcProfile: "high",
   takeMode: "dry-run-60s",
   videoDevices: [],
   audioDevices: [],
@@ -102,6 +105,7 @@ export const useSpikeStore = create<SpikeState>((set, get) => ({
     set({ capabilities, pipeline: capabilities.recommendedPipeline }),
   setBudget: (budget) => set({ budget }),
   setPipeline: (pipeline) => set({ pipeline }),
+  setAvcProfile: (avcProfile) => set({ avcProfile }),
   setTakeMode: (takeMode) => set({ takeMode }),
   setDevices: (videoDevices, audioDevices) => set({ videoDevices, audioDevices }),
   setSelectedVideoId: (selectedVideoId) => set({ selectedVideoId }),

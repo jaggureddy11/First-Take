@@ -1,4 +1,5 @@
 import type {
+  AvcProfileId,
   CaptureSessionHandle,
   StartCaptureOptions,
 } from "@/lib/capture/types";
@@ -25,7 +26,7 @@ function getUsedHeapBytes(): number | null {
 export async function startWebCodecsCapture(
   options: StartCaptureOptions,
 ): Promise<CaptureSessionHandle> {
-  const { sessionId, stream, capabilities, callbacks } = options;
+  const { sessionId, stream, capabilities, avcProfile = "high", callbacks } = options;
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     throw new Error("No active video track found on stream");
@@ -167,6 +168,7 @@ export async function startWebCodecsCapture(
     sampleRate,
     channels,
     audioCodec,
+    avcProfile,
   };
 
   const transfers: Transferable[] = [videoProcessor.readable];

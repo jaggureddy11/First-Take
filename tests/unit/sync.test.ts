@@ -23,10 +23,13 @@ describe("clock normalization", () => {
     const afterDrop = normalizeAudioTimestampUs(anchor, 1_120_000, 960); // 100 ms gap
     expect(afterDrop.timestampUs).toBe(120_000);
     expect(afterDrop.gapFramesInserted).toBe(4_800);
-    // Negative epoch resets must not rewind or break the monotonic cursor.
+    // Negative epoch resets must not rewind and should re-anchor so later gaps are still detected.
     const afterReset = normalizeAudioTimestampUs(anchor, 50_000, 960);
     expect(afterReset.timestampUs).toBe(140_000);
     expect(afterReset.gapFramesInserted).toBe(0);
+    const afterPostResetDrop = normalizeAudioTimestampUs(anchor, 170_000, 960);
+    expect(afterPostResetDrop.timestampUs).toBe(260_000);
+    expect(afterPostResetDrop.gapFramesInserted).toBe(4_800);
   });
 
   it("normalizes video timestamps to T0 and drops non-monotonic frames", () => {

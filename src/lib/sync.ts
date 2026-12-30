@@ -13,6 +13,7 @@ const AUDIO_GAP_SNAP_MAX_US = 10_000_000; // Guard against bogus epoch resets
 export interface ClockAnchor {
   videoOriginUs: number | null;
   audioOriginUs: number | null;
+  lastAudioRawUs: number | null;
   /** Audio frames pushed so far, used as the rigid master timeline. */
   audioSampleCount: number;
   audioSampleRate: number;
@@ -30,6 +31,7 @@ export function createClockAnchor(
   return {
     videoOriginUs: null,
     audioOriginUs: null,
+    lastAudioRawUs: null,
     audioSampleCount: 0,
     audioSampleRate: safeRate,
     lastVideoTsUs: -1,
@@ -46,12 +48,21 @@ export function normalizeAudioTimestampUs(
   rawTimestampUs: number,
   numberOfFrames: number,
 ): { timestampUs: number; durationUs: number; gapFramesInserted: number } {
-  if (anchor.audioOriginUs === null) {
-    anchor.audioOriginUs = rawTimestampUs;
-  }
   const expectedUs = Math.round(
     (anchor.audioSampleCount * 1_000_000) / anchor.audioSampleRate,
   );
+  if (anchor.audioOriginUs === null) {
+    anchor.audioOriginUs = rawTimestampUs;
+  } else if (
+    anchor.lastAudioRawUs !== null &&
+    rawTimestampUs < anchor.lastAudioRawUs - 500_000
+  ) {
+    // Browser reset the audio device timestamp epoch backward (e.g., startup
+    // transition). Re-anchor the origin at the current cursor so subsequent
+    // dropped bursts remain detectable without rewinding timestamps.
+    anchor.audioOriginUs = rawTimestampUs - expectedUs;
+  }
+  anchor.lastAudioRawUs = rawTimestampUs;
   const relAudioUs = rawTimestampUs - anchor.audioOriginUs;
   const gapUs = relAudioUs - expectedUs;
   let gapFramesInserted = 0;

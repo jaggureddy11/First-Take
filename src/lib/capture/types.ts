@@ -26,10 +26,13 @@ export interface CaptureCallbacks {
   onError: (message: string) => void;
 }
 
+export type AvcProfileId = "high" | "baseline";
+
 export interface StartCaptureOptions {
   sessionId: string;
   stream: MediaStream;
   capabilities: CaptureCapabilities;
+  avcProfile?: AvcProfileId;
   callbacks: CaptureCallbacks;
 }
 

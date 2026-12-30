@@ -1,7 +1,7 @@
 # Phase 0 Implementation Plan — `firsttake`
 
 > [!IMPORTANT]
-> **Status:** Waiting for approval. Zero app code has been written, Ollama is deferred to Phase 4, and no model weights have been downloaded. All policy fixes are applied in [AGENTS.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/AGENTS.md), [docs/SPEC.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/docs/SPEC.md), and [docs/DECISIONS.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/docs/DECISIONS.md).
+> **Status:** Approved and in progress on `main` (Commits 1–8 built; pending real camera and microphone acceptance run in Chrome). Ollama is deferred to Phase 4, and no model weights have been downloaded. All policy fixes are applied in [AGENTS.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/AGENTS.md), [docs/SPEC.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/docs/SPEC.md), and [docs/DECISIONS.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/docs/DECISIONS.md).
 
 ---
 

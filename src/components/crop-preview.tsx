@@ -103,6 +103,12 @@ export function CropPreview({
     return () => ro.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (src && videoRef.current && videoRef.current.srcObject !== null) {
+      videoRef.current.srcObject = null;
+    }
+  }, [src, videoRef]);
+
   const extraRotationDeg = normalizeExtraRotation(framing.rotationDeg, bakedRotationDeg);
   const hasDims = sourceWidth > 0 && sourceHeight > 0;
   const safeSourceW = hasDims ? sourceWidth : 1280;
@@ -254,6 +260,7 @@ export function CropPreview({
         <video
           ref={videoRef}
           src={src}
+          preload={src ? "metadata" : undefined}
           muted={muted}
           playsInline
           autoPlay={autoPlay}

@@ -16,6 +16,7 @@ import {
   computeCropBox,
   DEFAULT_FRAMING,
   FramingSchema,
+  getEffectiveDimensions,
   getUpscaleWarning,
   RATIO_OPTIONS,
   type Framing,
@@ -291,13 +292,17 @@ export default function StudioPage() {
     ],
   );
 
-  // Reattach active MediaStream whenever returning from playback to live preview.
+  const isTooSmall =
+    viewport !== null &&
+    (viewport.w < MIN_VIEWPORT_WIDTH || viewport.h < MIN_VIEWPORT_HEIGHT);
+
+  // Reattach active MediaStream whenever returning from playback or small-screen guard.
   useEffect(() => {
-    if (!playbackUrl && previewRef.current && streamRef.current) {
+    if (!playbackUrl && !isTooSmall && previewRef.current && streamRef.current) {
       previewRef.current.srcObject = streamRef.current;
       void previewRef.current.play().catch(() => {});
     }
-  }, [playbackUrl]);
+  }, [playbackUrl, isTooSmall]);
 
   // Initial capability check + OPFS session discovery + camera open.
   useEffect(() => {
@@ -384,12 +389,17 @@ export default function StudioPage() {
 
   const openPlaybackSession = useCallback(
     (blob: Blob, manifest: RecordingSessionManifest, label?: string) => {
+      const bakedRot: RotationDeg =
+        manifest.pipeline === "webcodecs-mediabunny"
+          ? (manifest.framing?.rotationDeg ?? 0)
+          : 0;
+      const initialDims =
+        manifest.file.width > 0 && manifest.file.height > 0
+          ? getEffectiveDimensions(manifest.file.width, manifest.file.height, bakedRot)
+          : { width: 0, height: 0 };
       setPlaybackManifest(manifest);
       setPlaybackFraming(manifest.framing ?? framing);
-      setPlaybackVideoDims({
-        w: manifest.file.width,
-        h: manifest.file.height,
-      });
+      setPlaybackVideoDims({ w: initialDims.width, h: initialDims.height });
       setPlaybackPlaying(false);
       setPlaybackTime({ current: 0, duration: manifest.durationMs / 1000 });
       setPlayback(URL.createObjectURL(blob), label ?? manifest.sessionId);
@@ -553,8 +563,14 @@ export default function StudioPage() {
   const updateActiveFraming = useCallback(
     (patch: Partial<Framing>) => {
       if (playbackUrl && playbackManifest) {
+        // Keep baked rotation tied to the recorded file's tkhd matrix during playback.
+        const cropPatch: Partial<Framing> = {};
+        if (patch.aspectRatio !== undefined) cropPatch.aspectRatio = patch.aspectRatio;
+        if (patch.cropOffsetX !== undefined) cropPatch.cropOffsetX = patch.cropOffsetX;
+        if (patch.cropOffsetY !== undefined) cropPatch.cropOffsetY = patch.cropOffsetY;
+        if (Object.keys(cropPatch).length === 0) return;
         setPlaybackFraming((prev) => {
-          const next: Framing = { ...prev, ...patch };
+          const next: Framing = { ...prev, ...cropPatch };
           if (framingPersistTimerRef.current !== null) {
             window.clearTimeout(framingPersistTimerRef.current);
           }
@@ -738,9 +754,6 @@ export default function StudioPage() {
   );
 
   const controlsLocked = phase === "recording" && !playbackUrl;
-  const isTooSmall =
-    viewport !== null &&
-    (viewport.w < MIN_VIEWPORT_WIDTH || viewport.h < MIN_VIEWPORT_HEIGHT);
 
   if (isTooSmall) {
     return (
@@ -866,6 +879,7 @@ export default function StudioPage() {
             <div className="relative min-h-0 flex-1">
               {playbackUrl ? (
                 <CropPreview
+                  key={`playback-${playbackManifest?.sessionId ?? "active"}`}
                   videoRef={playbackRef}
                   src={playbackUrl}
                   sourceWidth={playbackVideoDims.w || activeSourceW}
@@ -897,6 +911,7 @@ export default function StudioPage() {
                 </CropPreview>
               ) : (
                 <CropPreview
+                  key="live"
                   videoRef={previewRef}
                   sourceWidth={liveSourceW}
                   sourceHeight={liveSourceH}
@@ -1061,7 +1076,8 @@ export default function StudioPage() {
                   {/* Rotate 90° and safe-zone toggle */}
                   <button
                     type="button"
-                    disabled={controlsLocked}
+                    disabled={controlsLocked || Boolean(playbackUrl)}
+                    title={playbackUrl ? "Rotation is set before recording" : "Rotate camera 90°"}
                     onClick={() =>
                       updateActiveFraming({ rotationDeg: nextRotation(activeFraming.rotationDeg) })
                     }

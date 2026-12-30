@@ -22,6 +22,18 @@ export function getCaptionFontStack(fontId: CaptionFontId): string {
   const indicFallback =
     "'Noto Sans Devanagari', 'Noto Sans Kannada', 'Noto Sans Telugu', 'Noto Sans Tamil'";
   switch (fontId) {
+    case "montserrat":
+      return `'Montserrat', ${indicFallback}, sans-serif`;
+    case "poppins":
+      return `'Poppins', ${indicFallback}, sans-serif`;
+    case "anton":
+      return `'Anton', ${indicFallback}, sans-serif`;
+    case "bebas-neue":
+      return `'Bebas Neue', ${indicFallback}, sans-serif`;
+    case "archivo-black":
+      return `'Archivo Black', ${indicFallback}, sans-serif`;
+    case "bangers":
+      return `'Bangers', ${indicFallback}, sans-serif`;
     case "system-serif":
       return `Georgia, 'Times New Roman', ${indicFallback}, serif`;
     case "system-mono":
@@ -33,6 +45,33 @@ export function getCaptionFontStack(fontId: CaptionFontId): string {
       return `'Instrument Sans', ${indicFallback}, sans-serif`;
   }
 }
+
+export interface CaptionStylePresetMeta {
+  id: CaptionStyleId;
+  label: string;
+  description: string;
+  recommendedFont: CaptionFontId;
+  /** Preview CSS class suffix */
+  previewBg?: string;
+}
+
+/**
+ * 11 caption style presets (visual patterns inspired by MIT tscaps/presets,
+ * zero external runtime deps, zero GSAP).
+ */
+export const CAPTION_STYLE_PRESETS: readonly CaptionStylePresetMeta[] = [
+  { id: "clean", label: "Clean", description: "Crisp white with soft drop shadow", recommendedFont: "instrument-sans" },
+  { id: "pill", label: "Ada Pill", description: "Bold rounded light pill, upcoming muted", recommendedFont: "poppins" },
+  { id: "tiktok_box", label: "Boxed Hug", description: "High-contrast white box around words", recommendedFont: "montserrat" },
+  { id: "bold_pop", label: "Bold Pop", description: "Tall uppercase with thick black outline", recommendedFont: "anton" },
+  { id: "yellow_punch", label: "Yellow Punch", description: "Heavy black stroke, bright yellow active", recommendedFont: "archivo-black" },
+  { id: "red_editorial", label: "Editorial", description: "Condensed uppercase, red accent active", recommendedFont: "bebas-neue" },
+  { id: "comic_stroke", label: "Comic Pop", description: "Display stroke with hard offset shadow", recommendedFont: "bangers" },
+  { id: "lyric_fade", label: "Lyric Fade", description: "Upcoming words faded, spoken solid", recommendedFont: "montserrat" },
+  { id: "bold", label: "Bold Caps", description: "Uppercase punch with heavy shadow", recommendedFont: "instrument-sans" },
+  { id: "boxed", label: "Studio Box", description: "Dark neutral rounded caption bar", recommendedFont: "instrument-sans" },
+  { id: "minimal", label: "Minimal", description: "Quiet editorial subtitle", recommendedFont: "instrument-sans" },
+];
 
 export const TEMPLATE_LABELS: Record<GraphicTemplateId, string> = {
   title: "Title card",
@@ -154,11 +193,116 @@ export function getCompositionStyles(): string {
     word-break: break-word;
   }
   .ft-cap-clean {
-    color: #ffffff;
+    color: var(--ft-cap-color, #ffffff);
     text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9);
   }
-  .ft-cap-bold {
+  .ft-cap-pill {
+    background: #ededef;
+    color: #17181a;
+    padding: 0.24em 0.68em;
+    border-radius: 0.36em;
+    font-weight: 700;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  }
+  .ft-cap-pill .ft-word-upcoming {
+    color: #8c9096;
+  }
+  .ft-cap-pill .ft-word-active {
+    background: transparent;
+    color: #17181a;
+    text-decoration: underline;
+    text-decoration-color: var(--ft-accent);
+    text-decoration-thickness: 0.14em;
+    text-underline-offset: 0.1em;
+  }
+  .ft-cap-tiktok_box {
+    background: #ffffff;
+    color: #17181a;
+    padding: 0.22em 0.56em;
+    border-radius: 0.28em;
+    font-weight: 800;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  }
+  .ft-cap-tiktok_box .ft-word-upcoming {
+    color: #9aa0a6;
+  }
+  .ft-cap-tiktok_box .ft-word-active {
+    background: var(--ft-accent);
+    color: var(--ft-cta-fg);
+  }
+  .ft-cap-bold_pop {
+    color: var(--ft-cap-color, #ffffff);
+    text-transform: uppercase;
+    font-weight: 400;
+    letter-spacing: 0.02em;
+    -webkit-text-stroke: var(--ft-cap-stroke, 3px) #000000;
+    paint-order: stroke fill;
+    text-shadow: 0 4px 0 rgba(0, 0, 0, 0.85);
+  }
+  .ft-cap-bold_pop .ft-word-active {
+    background: transparent;
+    color: #ffd400;
+    transform: scale(1.06);
+  }
+  .ft-cap-yellow_punch {
+    color: var(--ft-cap-color, #ffffff);
+    text-transform: uppercase;
+    font-weight: 400;
+    -webkit-text-stroke: var(--ft-cap-stroke, 3px) #000000;
+    paint-order: stroke fill;
+    text-shadow: 0 4px 10px rgba(0, 0, 0, 0.65);
+  }
+  .ft-cap-yellow_punch .ft-word-active {
+    background: #ffd400;
+    color: #17181a;
+    -webkit-text-stroke: 0 transparent;
+    text-shadow: none;
+    padding: 0 0.16em;
+  }
+  .ft-cap-red_editorial {
+    color: var(--ft-cap-color, #ffffff);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-weight: 400;
+    text-shadow: 0 3px 10px rgba(0, 0, 0, 0.85);
+  }
+  .ft-cap-red_editorial .ft-word-active {
+    background: #e5322d;
     color: #ffffff;
+    padding: 0 0.16em;
+  }
+  .ft-cap-comic_stroke {
+    color: #fff8dc;
+    letter-spacing: 0.04em;
+    font-weight: 400;
+    -webkit-text-stroke: var(--ft-cap-stroke, 3px) #111111;
+    paint-order: stroke fill;
+    text-shadow: 3px 3px 0 #111111;
+  }
+  .ft-cap-comic_stroke .ft-word-active {
+    background: transparent;
+    color: #ffd400;
+    transform: scale(1.08) rotate(-1deg);
+  }
+  .ft-cap-lyric_fade {
+    color: var(--ft-cap-color, #ffffff);
+    font-weight: 800;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.72);
+  }
+  .ft-cap-lyric_fade .ft-word-upcoming {
+    opacity: 0.45;
+  }
+  .ft-cap-lyric_fade .ft-word-active {
+    background: transparent;
+    color: var(--ft-cap-color, #ffffff);
+    opacity: 1;
+    text-decoration: underline;
+    text-decoration-color: var(--ft-accent);
+    text-decoration-thickness: 0.12em;
+    text-underline-offset: 0.12em;
+  }
+  .ft-cap-bold {
+    color: var(--ft-cap-color, #ffffff);
     text-transform: uppercase;
     font-weight: 700;
     letter-spacing: 0.01em;
@@ -180,6 +324,7 @@ export function getCompositionStyles(): string {
     display: inline-block;
     padding: 0 0.1em;
     border-radius: 0.16em;
+    transition: color 80ms ease, opacity 80ms ease;
   }
   .ft-word-active {
     background: var(--ft-accent);
@@ -345,12 +490,23 @@ export function buildOverlayMarkup(input: OverlayRenderInput): string {
   const safeTop = Math.round(height * insets.top);
   const safeBottom = Math.round(height * insets.bottom);
   const baseUnit = Math.max(12, Math.round(Math.min(width, height) * 0.036));
-  const captionSize =
-    input.captionStyle === "bold"
-      ? Math.round(baseUnit * 1.32)
-      : input.captionStyle === "minimal"
-        ? Math.round(baseUnit * 0.96)
-        : Math.round(baseUnit * 1.15);
+  const sizeScale = brand.captionSizeScale ?? 1;
+  const baseCap =
+    input.captionStyle === "bold" ||
+    input.captionStyle === "bold_pop" ||
+    input.captionStyle === "yellow_punch" ||
+    input.captionStyle === "comic_stroke"
+      ? baseUnit * 1.32
+      : input.captionStyle === "red_editorial"
+        ? baseUnit * 1.44
+        : input.captionStyle === "minimal"
+          ? baseUnit * 0.96
+          : baseUnit * 1.15;
+  const captionSize = Math.round(baseCap * sizeScale);
+  const capColor = safeColor(brand.captionTextColor, "#FFFFFF");
+  const capStrokePx = Math.max(0, Math.min(6, brand.captionOutlinePx ?? 2));
+  const capPosY = brand.captionPositionY ?? 0.82;
+  const capBottomPx = Math.max(safeBottom, Math.round(height * (1 - capPosY)));
 
   const logoSrc =
     input.logoDataUrl ??
@@ -435,8 +591,9 @@ export function buildOverlayMarkup(input: OverlayRenderInput): string {
       );
       const px = Math.round(ev.positionX * width);
       const py = Math.round(ev.positionY * height);
+      const ctaScale = ev.scale ?? 1;
       parts.push(
-        `<div class="ft-cta-pill ft-anim-in" style="left:${px}px;top:${py}px;font-size:${Math.round(baseUnit * 0.72)}px;">${renderCtaSvg(ev.ctaKind, ctaFg)}<span>${ctaText}</span></div>`,
+        `<div class="ft-cta-pill ft-anim-in" style="left:${px}px;top:${py}px;font-size:${Math.round(baseUnit * 0.72 * ctaScale)}px;">${renderCtaSvg(ev.ctaKind, ctaFg)}<span>${ctaText}</span></div>`,
       );
     }
   }
@@ -457,16 +614,22 @@ export function buildOverlayMarkup(input: OverlayRenderInput): string {
       const wordsHtml = activeCue.words
         .map((mw) => {
           const isCurrent = timeSec >= mw.outStartSec - 0.02 && timeSec <= mw.outEndSec + 0.04;
-          return `<span class="ft-word${isCurrent ? " ft-word-active" : ""}">${escapeHtml(mw.word.text)}</span>`;
+          const isUpcoming = timeSec < mw.outStartSec - 0.02;
+          const cls = isCurrent
+            ? "ft-word ft-word-active"
+            : isUpcoming
+              ? "ft-word ft-word-upcoming"
+              : "ft-word";
+          return `<span class="${cls}">${escapeHtml(mw.word.text)}</span>`;
         })
         .join(" ");
       parts.push(
-        `<div class="ft-caption-wrap" style="left:${safeLeft}px;right:${safeRight}px;bottom:${safeBottom}px;"><div class="ft-caption-box ft-cap-${effectiveCaptionStyle}" style="font-size:${captionSize}px;">${wordsHtml}</div></div>`,
+        `<div class="ft-caption-wrap" style="left:${safeLeft}px;right:${safeRight}px;bottom:${capBottomPx}px;"><div class="ft-caption-box ft-cap-${effectiveCaptionStyle}" style="font-size:${captionSize}px;">${wordsHtml}</div></div>`,
       );
     }
   }
 
-  return `<div class="ft-layer" style="font-family:${escapeHtml(fontStack)};--ft-accent:${accent};--ft-primary:${primary};--ft-cta-fg:${ctaFg};">${parts.join("")}</div>`;
+  return `<div class="ft-layer" style="font-family:${escapeHtml(fontStack)};--ft-accent:${accent};--ft-primary:${primary};--ft-cta-fg:${ctaFg};--ft-cap-color:${capColor};--ft-cap-stroke:${capStrokePx}px;">${parts.join("")}</div>`;
 }
 
 /** Standalone transparent HTML page used by headless Chrome during export. */

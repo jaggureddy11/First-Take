@@ -2,11 +2,35 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import {
+  applyCustomDictionary,
+  sanitizeWhisperWords,
+  transliterateWordToRoman,
+} from "@/lib/captions/telugu-to-roman";
 import { applyTranscriptHeuristics, roundSec } from "@/lib/edl";
 import type { TranscribeOptions, Transcriber } from "@/lib/providers/transcriber";
 import { LANGUAGE_OPTIONS, type Transcript, type TranscriptWord } from "@/lib/schemas/transcript";
-import { MODELS_DIR } from "@/lib/server/project-store";
+import { DATA_ROOT, MODELS_DIR } from "@/lib/server/project-store";
 import { findExecutable, WHISPER_MODELS } from "@/lib/server/tools";
+
+const DICTIONARY_PATH = path.join(DATA_ROOT, "dictionary.json");
+
+export function readCustomDictionary(): Record<string, string> {
+  try {
+    if (!fs.existsSync(DICTIONARY_PATH)) return {};
+    const parsed = JSON.parse(fs.readFileSync(DICTIONARY_PATH, "utf8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string" && k.trim() && v.trim()) {
+        out[k.trim()] = v.trim();
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 interface WhisperJsonToken {
   text?: string;
@@ -167,7 +191,11 @@ export class WhisperCppTranscriber implements Transcriber {
     }
 
     const modelMeta =
-      WHISPER_MODELS.find((m) => m.tier === options.tier) ?? WHISPER_MODELS[0]!;
+      options.language === "hinglish"
+        ? (WHISPER_MODELS.find((m) => m.tier === "hinglish") ?? WHISPER_MODELS[1]!)
+        : options.language === "tenglish"
+          ? (WHISPER_MODELS.find((m) => m.tier === "accurate") ?? WHISPER_MODELS[0]!)
+          : (WHISPER_MODELS.find((m) => m.tier === options.tier) ?? WHISPER_MODELS[0]!);
     const modelPath = path.join(MODELS_DIR, modelMeta.filename);
     if (!fs.existsSync(modelPath)) {
       throw new Error(
@@ -180,10 +208,26 @@ export class WhisperCppTranscriber implements Transcriber {
     const outPrefix = path.join(tmpDir, "result");
 
     try {
-      options.onProgress?.(5, "Extracting 16 kHz audio track…");
+      options.onProgress?.(5, "Normalizing and extracting 16 kHz audio…");
       await runCommandWithAbort(
         "ffmpeg",
-        ["-y", "-v", "error", "-i", options.audioPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath],
+        [
+          "-y",
+          "-v",
+          "error",
+          "-i",
+          options.audioPath,
+          "-vn",
+          "-ac",
+          "1",
+          "-ar",
+          "16000",
+          "-af",
+          "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
+          "-c:a",
+          "pcm_s16le",
+          wavPath,
+        ],
         options.signal,
       );
 
@@ -199,6 +243,7 @@ export class WhisperCppTranscriber implements Transcriber {
         "-m", modelPath,
         "-f", wavPath,
         "-l", whisperLang,
+        "-mc", "0",
         "-t", threads,
         "-ojf",
         "-of", outPrefix,
@@ -236,7 +281,19 @@ export class WhisperCppTranscriber implements Transcriber {
         throw new Error("whisper-cli did not produce a JSON transcript.");
       }
       const parsed = JSON.parse(fs.readFileSync(jsonPath, "utf8")) as WhisperJsonOutput;
-      const words = parseWhisperWords(parsed);
+      let words = sanitizeWhisperWords(parseWhisperWords(parsed));
+
+      // Output Roman script for Hinglish & Tenglish (English words keep English spelling).
+      if (options.language === "tenglish" || options.language === "hinglish") {
+        words = words.map((w) => ({
+          ...w,
+          text: transliterateWordToRoman(w.text),
+        }));
+      }
+
+      // Auto-apply remembered user corrections from .firsttake-data/dictionary.json.
+      const dict = readCustomDictionary();
+      words = applyCustomDictionary(words, dict);
 
       const transcript: Transcript = applyTranscriptHeuristics({
         version: 1,

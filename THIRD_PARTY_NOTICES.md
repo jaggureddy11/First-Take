@@ -15,6 +15,12 @@ external tools used by this project.
 | `zustand` | `5.1.1` | `MIT` | Client state management |
 | `mediabunny` | `1.66.8` | `MPL-2.0` | Used unmodified as an npm dependency (no modifications to MPL files) |
 | `@fontsource/instrument-sans` | `6.0.0` | `OFL-1.1` | UI typeface (Latin) |
+| `@fontsource/montserrat` | `6.0.1` | `OFL-1.1` | Caption display typeface |
+| `@fontsource/poppins` | `6.0.0` | `OFL-1.1` | Caption display typeface |
+| `@fontsource/anton` | `6.0.1` | `OFL-1.1` | Caption display typeface |
+| `@fontsource/bebas-neue` | `6.0.0` | `OFL-1.1` | Caption display typeface |
+| `@fontsource/archivo-black` | `6.0.0` | `OFL-1.1` | Caption display typeface |
+| `@fontsource/bangers` | `6.0.1` | `OFL-1.1` | Caption display typeface |
 | `@fontsource/noto-sans-devanagari` | `6.0.0` | `OFL-1.1` | Indic script fallback (Hindi) |
 | `@fontsource/noto-sans-kannada` | `6.0.0` | `OFL-1.1` | Indic script fallback (Kannada) |
 | `@fontsource/noto-sans-telugu` | `6.0.0` | `OFL-1.1` | Indic script fallback (Telugu) |
@@ -72,11 +78,10 @@ Current transitive package under `BlueOak-1.0.0`:
 
 - `ggml-base.bin` (`141 MB`, `MIT`, `https://huggingface.co/ggerganov/whisper.cpp`)
 - `ggml-large-v3-turbo-q5_0.bin` (`547 MB`, `MIT`, `https://huggingface.co/ggerganov/whisper.cpp`)
+- `ggml-hindi2hinglish-apex-q5_1.bin` (`595 MiB`, `Apache-2.0`, `https://huggingface.co/voquill/whisper-hindi2hinglish-apex-ggml`, converted from `Oriserve/Whisper-Hindi2Hinglish-Apex`)
 - `face_landmarker.task` (`3.6 MB`, `Apache-2.0`, Google MediaPipe)
 - `qwen3:4b` (`~2.5 GB`, `Apache-2.0`, Ollama library / Qwen)
 
-## Borrowed Modules
+## Design References & Borrowed Patterns
 
-*(None copied yet in Phase 0. Any module borrowed from `Augani/openreel-video`
-(MIT) or other audited MIT repos in later phases will retain original copyright
-headers and be listed here with exact source path and commit hash.)*
+- **`francozanardi/tscaps`** (`presets/` and `packages/engine` ONLY, commit `2e9b24e73d3651a11673ec4e99675c87bd30a4d3`): `MIT` License (`Copyright (c) 2026 Franco Zanardi`). Used as visual/CSS design reference for caption style presets (`Ada Pill`, `Boxed Hug`, `Bold Pop`, `Yellow Punch`, `Editorial`, `Comic Pop`, `Lyric Fade`). `apps/studio` (`AGPL-3.0`) is **strictly excluded and never copied or imported**.

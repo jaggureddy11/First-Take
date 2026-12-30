@@ -10,9 +10,24 @@ importers:
 
   .:
     dependencies:
+      '@fontsource/anton':
+        specifier: 6.0.1
+        version: 6.0.1
+      '@fontsource/archivo-black':
+        specifier: 6.0.0
+        version: 6.0.0
+      '@fontsource/bangers':
+        specifier: 6.0.1
+        version: 6.0.1
+      '@fontsource/bebas-neue':
+        specifier: 6.0.0
+        version: 6.0.0
       '@fontsource/instrument-sans':
         specifier: 6.0.0
         version: 6.0.0
+      '@fontsource/montserrat':
+        specifier: 6.0.1
+        version: 6.0.1
       '@fontsource/noto-sans-devanagari':
         specifier: 6.0.0
         version: 6.0.0
@@ -23,6 +38,9 @@ importers:
         specifier: 6.0.0
         version: 6.0.0
       '@fontsource/noto-sans-telugu':
+        specifier: 6.0.0
+        version: 6.0.0
+      '@fontsource/poppins':
         specifier: 6.0.0
         version: 6.0.0
       '@mediapipe/tasks-vision':
@@ -78,8 +96,23 @@ packages:
     resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
     engines: {node: '>=10'}
 
+  '@fontsource/anton@6.0.1':
+    resolution: {integrity: sha512-Q4ARCWar+8SAZU9pR9jDArUT/jvcDAvuZdZc9BcHxGLscmwXAFpMdpivMuQ9eA/sFTdXKPLs6mbZA3HGMhDrcA==}
+
+  '@fontsource/archivo-black@6.0.0':
+    resolution: {integrity: sha512-cdJsNTgvP6RExNDE3mAhrbZ4sGH6a4ohMViL/AOSGJZdeph7xAAyjRkNthtAR2NRvAhhxnPDa8Mv9hJZe6UxTA==}
+
+  '@fontsource/bangers@6.0.1':
+    resolution: {integrity: sha512-+QbakGst2q6I7Ko8DiSBINAulxuqDW+qZYjbcwINKTP+f4BHKTRAaX2hBKyyMiMWuQ/S9L/zYze3lGmv2gbAqg==}
+
+  '@fontsource/bebas-neue@6.0.0':
+    resolution: {integrity: sha512-5oVH+B/TkhUeZuMNdHbdZU4Zf1zGwpe7HoIFjs6Qw515Yj/j/PsX0jjvHhq3UI9RCfgZKhw+L43660V5vd+d3g==}
+
   '@fontsource/instrument-sans@6.0.0':
     resolution: {integrity: sha512-5It9zpRdEV/Wajl2mVsX9aJtpxNJYbAnfTycJk6/I5lpE+V14A8ms9BLRYH9QgHUR2zXyCyP/WUrnkBylkKbtQ==}
+
+  '@fontsource/montserrat@6.0.1':
+    resolution: {integrity: sha512-CpTUINe2M5NeKirAbKJR4mhifERsJ9x4GEfiprjjDWmMPvL+P7og0c12e0qyhs4+7+Gl+XzXLq900/Pc1b+x5w==}
 
   '@fontsource/noto-sans-devanagari@6.0.0':
     resolution: {integrity: sha512-gDOWkfmsrB/ohAcqm3tH8VHktFpp6mm/ykY3E563Qs4ytUBWx6kZHqZPlyUUo0PVzsQgjW8HOJOjyMxBF3o2Bg==}
@@ -92,6 +125,9 @@ packages:
 
   '@fontsource/noto-sans-telugu@6.0.0':
     resolution: {integrity: sha512-L+iFcKqRZ/cl6U15p1BUHI5KH2WdXESAMs4micTekdMN6oH/0xiTWokfiWTZb+6cgw8cuK+7k1If0lkyB1MJqw==}
+
+  '@fontsource/poppins@6.0.0':
+    resolution: {integrity: sha512-H1aENz9cCd0b5L5S/wFGo7/kyFzX0JpJ4jwjw3xpVstzbIKjnpgZ4oRmVx0ALn57+0OvrHq+0zf4e14ZiCO9TA==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -986,7 +1022,17 @@ snapshots:
 
   '@alloc/quick-lru@5.3.0': {}
 
+  '@fontsource/anton@6.0.1': {}
+
+  '@fontsource/archivo-black@6.0.0': {}
+
+  '@fontsource/bangers@6.0.1': {}
+
+  '@fontsource/bebas-neue@6.0.0': {}
+
   '@fontsource/instrument-sans@6.0.0': {}
+
+  '@fontsource/montserrat@6.0.1': {}
 
   '@fontsource/noto-sans-devanagari@6.0.0': {}
 
@@ -995,6 +1041,8 @@ snapshots:
   '@fontsource/noto-sans-tamil@6.0.0': {}
 
   '@fontsource/noto-sans-telugu@6.0.0': {}
+
+  '@fontsource/poppins@6.0.0': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

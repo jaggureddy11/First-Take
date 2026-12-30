@@ -5,7 +5,19 @@ import { CtaKindSchema } from "@/lib/schemas/brand";
 export const EdlIntensitySchema = z.enum(["clean", "lively", "punchy"]);
 export type EdlIntensity = z.infer<typeof EdlIntensitySchema>;
 
-export const CaptionStyleIdSchema = z.enum(["clean", "bold", "boxed", "minimal"]);
+export const CaptionStyleIdSchema = z.enum([
+  "clean",
+  "pill",
+  "tiktok_box",
+  "bold_pop",
+  "yellow_punch",
+  "red_editorial",
+  "comic_stroke",
+  "lyric_fade",
+  "bold",
+  "boxed",
+  "minimal",
+]);
 export type CaptionStyleId = z.infer<typeof CaptionStyleIdSchema>;
 
 export const GraphicTemplateIdSchema = z.enum([
@@ -93,6 +105,7 @@ export const GraphicPropsSchema = z.object({
   attribution: z.string().max(80).optional(),
   x: z.number().min(0).max(1).optional(),
   y: z.number().min(0).max(1).optional(),
+  scale: z.number().min(0.5).max(1.8).optional(),
 });
 export type GraphicProps = z.infer<typeof GraphicPropsSchema>;
 
@@ -116,6 +129,7 @@ export const CtaEventSchema = BaseEdlEventSchema.extend({
   anchor: EventAnchorSchema,
   positionX: z.number().min(0).max(1).default(0.5),
   positionY: z.number().min(0).max(1).default(0.82),
+  scale: z.number().min(0.5).max(1.8).optional(),
 });
 
 export const MusicEventSchema = BaseEdlEventSchema.extend({

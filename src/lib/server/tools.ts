@@ -8,7 +8,7 @@ const execFileAsync = promisify(execFile);
 
 export interface ModelStatus {
   id: string;
-  tier: "draft" | "accurate";
+  tier: "draft" | "accurate" | "hinglish";
   filename: string;
   sizeBytes: number | null;
   present: boolean;
@@ -39,6 +39,13 @@ export const WHISPER_MODELS: ReadonlyArray<Omit<ModelStatus, "sizeBytes" | "pres
     filename: "ggml-large-v3-turbo-q5_0.bin",
     license: "MIT",
     source: "https://huggingface.co/ggerganov/whisper.cpp",
+  },
+  {
+    id: "ggml-hindi2hinglish-apex-q5_1",
+    tier: "hinglish",
+    filename: "ggml-hindi2hinglish-apex-q5_1.bin",
+    license: "Apache-2.0",
+    source: "https://huggingface.co/voquill/whisper-hindi2hinglish-apex-ggml (from Oriserve/Whisper-Hindi2Hinglish-Apex)",
   },
 ];
 

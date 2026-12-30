@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const CaptionLanguageSchema = z.enum([
   "en",
+  "hinglish",
+  "tenglish",
   "hi",
   "kn",
   "te",
@@ -16,6 +18,7 @@ export interface LanguageMeta {
   label: string;
   whisperCode: string;
   testedOnRealClips: boolean;
+  romanScript?: boolean;
   note: string;
 }
 
@@ -25,14 +28,38 @@ export const LANGUAGE_OPTIONS: readonly LanguageMeta[] = [
     label: "English",
     whisperCode: "en",
     testedOnRealClips: true,
+    romanScript: true,
     note: "Verified locally with whisper.cpp.",
   },
   {
+    id: "hinglish",
+    label: "Hinglish (Roman)",
+    whisperCode: "hi",
+    testedOnRealClips: false,
+    romanScript: true,
+    note: "Uses Oriserve Whisper-Hindi2Hinglish-Apex (Apache-2.0). Roman script output; English words keep English spelling.",
+  },
+  {
+    id: "tenglish",
+    label: "Tenglish (Roman)",
+    whisperCode: "te",
+    testedOnRealClips: false,
+    romanScript: true,
+    note: "Draft quality: Whisper Telugu + Roman transliteration & English loanword restore. No ready open Tenglish ASR model exists yet — review words carefully.",
+  },
+  {
     id: "hi",
-    label: "Hindi",
+    label: "Hindi (Devanagari)",
     whisperCode: "hi",
     testedOnRealClips: false,
     note: "Untested on real clips in this repo; uses Noto Sans Devanagari.",
+  },
+  {
+    id: "te",
+    label: "Telugu (Script)",
+    whisperCode: "te",
+    testedOnRealClips: false,
+    note: "Tested on user's quiet take with audio normalization; uses Noto Sans Telugu.",
   },
   {
     id: "kn",
@@ -40,13 +67,6 @@ export const LANGUAGE_OPTIONS: readonly LanguageMeta[] = [
     whisperCode: "kn",
     testedOnRealClips: false,
     note: "Untested on real clips in this repo; uses Whisper timestamps + Noto Sans Kannada.",
-  },
-  {
-    id: "te",
-    label: "Telugu",
-    whisperCode: "te",
-    testedOnRealClips: false,
-    note: "Untested on real clips in this repo; uses Noto Sans Telugu.",
   },
   {
     id: "ta",

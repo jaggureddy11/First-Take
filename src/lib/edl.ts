@@ -31,6 +31,7 @@ export interface CaptionCue {
 }
 
 const DEFAULT_FILLERS = new Set([
+  // English
   "um",
   "uh",
   "erm",
@@ -40,6 +41,20 @@ const DEFAULT_FILLERS = new Set([
   "like",
   "actually",
   "basically",
+  "literally",
+  // Hindi / Hinglish
+  "matlab",
+  "arre",
+  "toh",
+  "yaar",
+  "haan",
+  "acha",
+  // Telugu / Tenglish
+  "ante",
+  "mari",
+  "kadha",
+  "ayyo",
+  "emo",
 ]);
 
 function normalizeToken(text: string): string {

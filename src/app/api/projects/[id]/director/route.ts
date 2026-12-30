@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createDefaultEdl } from "@/lib/edl";
+import { buildRulesBasedEdlEvents } from "@/lib/ai/rules-director";
+import { buildOutputTimeline, createDefaultEdl } from "@/lib/edl";
 import { EdlIntensitySchema } from "@/lib/schemas/edl";
 import { OllamaPlanner } from "@/lib/server/ollama-planner";
 import {
@@ -16,11 +17,85 @@ export const dynamic = "force-dynamic";
 const DirectorBodySchema = z.object({
   intensity: EdlIntensitySchema.default("clean"),
   command: z.string().max(400).optional(),
+  mode: z.enum(["rules", "llm", "auto"]).default("rules"),
 });
 
 type Ctx = { params: Promise<{ id: string }> };
 
+function applyQuickChatRule(
+  command: string,
+  edl: ReturnType<typeof createDefaultEdl>,
+): { patched: ReturnType<typeof createDefaultEdl>; summary: string } | null {
+  const lower = command.toLowerCase();
+  if (/less\s+zoom|no\s+zoom|remove\s+zoom/.test(lower)) {
+    let removed = 0;
+    const events = edl.events.map((ev) => {
+      if (ev.type === "zoom" && ev.enabled) {
+        removed += 1;
+        return { ...ev, enabled: false };
+      }
+      return ev;
+    });
+    return {
+      patched: { ...edl, events },
+      summary: `Turned off ${removed} zoom${removed === 1 ? "" : "s"} (instant rule).`,
+    };
+  }
+  if (/remove\s+graphic|no\s+graphic|fewer\s+graphic/.test(lower)) {
+    let removed = 0;
+    const events = edl.events.map((ev) => {
+      if (ev.type === "graphic" && ev.enabled) {
+        removed += 1;
+        return { ...ev, enabled: false };
+      }
+      return ev;
+    });
+    return {
+      patched: { ...edl, events },
+      summary: `Turned off ${removed} graphic${removed === 1 ? "" : "s"} (instant rule).`,
+    };
+  }
+  if (/no\s+cta|remove\s+cta|hide\s+cta/.test(lower)) {
+    let removed = 0;
+    const events = edl.events.map((ev) => {
+      if (ev.type === "cta" && ev.enabled) {
+        removed += 1;
+        return { ...ev, enabled: false };
+      }
+      return ev;
+    });
+    return {
+      patched: { ...edl, events },
+      summary: `Turned off ${removed} CTA${removed === 1 ? "" : "s"} (instant rule).`,
+    };
+  }
+  if (/add\s+progress/.test(lower)) {
+    const { totalDurationSec } = buildOutputTimeline(edl.segments);
+    const hasBar = edl.events.some((ev) => ev.type === "graphic" && ev.template === "progress_bar");
+    const events = hasBar
+      ? edl.events.map((ev) =>
+          ev.type === "graphic" && ev.template === "progress_bar" ? { ...ev, enabled: true } : ev,
+        )
+      : [
+          ...edl.events,
+          {
+            id: `rule-progress-${Date.now()}`,
+            type: "graphic" as const,
+            template: "progress_bar" as const,
+            anchor: { kind: "program_span" as const, from: 0, to: Math.max(1, totalDurationSec) },
+            props: {},
+            reason: "Added top progress bar per your request.",
+            enabled: true,
+            source: "manual" as const,
+          },
+        ];
+    return { patched: { ...edl, events }, summary: "Enabled top progress bar (instant rule)." };
+  }
+  return null;
+}
+
 export async function POST(req: Request, ctx: Ctx) {
+  const started = Date.now();
   try {
     const { id } = await ctx.params;
     const project = readProject(id);
@@ -48,44 +123,126 @@ export async function POST(req: Request, ctx: Ctx) {
         Math.max(0.5, (project.sourceMedia?.durationMs ?? 1000) / 1000),
       );
 
-    const planner = new OllamaPlanner();
-    const out = await planner.proposeEditPlan({
-      transcript,
-      currentEdl,
-      format: project.format,
-      intensity: parsed.data.intensity,
-      command: parsed.data.command,
-    });
+    // 1. Instant deterministic chat command handling
+    if (parsed.data.command) {
+      const quick = applyQuickChatRule(parsed.data.command, currentEdl);
+      if (quick) {
+        const nextChat = [
+          ...quick.patched.chatHistory,
+          { id: `msg-u-${Date.now()}`, role: "user" as const, text: parsed.data.command, createdAtIso: new Date().toISOString() },
+          { id: `msg-a-${Date.now() + 1}`, role: "assistant" as const, text: quick.summary, createdAtIso: new Date().toISOString() },
+        ];
+        const saved = saveEdl(id, { ...quick.patched, chatHistory: nextChat });
+        return NextResponse.json({
+          edl: saved,
+          summary: quick.summary,
+          rejectedCount: 0,
+          rejectedReasons: [],
+          modelId: "rules-engine",
+          elapsedMs: Date.now() - started,
+        });
+      }
+    }
 
-    const nextChat = [
-      ...out.edl.chatHistory,
-      ...(parsed.data.command
-        ? [
-            {
-              id: `msg-u-${Date.now()}`,
-              role: "user" as const,
-              text: parsed.data.command,
-              createdAtIso: new Date().toISOString(),
-            },
-          ]
-        : []),
-      {
-        id: `msg-a-${Date.now() + 1}`,
-        role: "assistant" as const,
-        text: `${out.summary}${out.rejectedCount > 0 ? ` (${out.rejectedCount} ungrounded suggestion${out.rejectedCount > 1 ? "s" : ""} rejected safely.)` : ""}`,
-        createdAtIso: new Date().toISOString(),
-      },
-    ];
+    // 2. Rules-first one-click edit (works offline with Ollama stopped!)
+    if (parsed.data.mode === "rules") {
+      const ruleEvents = buildRulesBasedEdlEvents({
+        transcript,
+        edl: currentEdl,
+        brand: project.brand,
+        intensity: parsed.data.intensity,
+      });
+      const manualEvents = currentEdl.events.filter((ev) => ev.source === "manual");
+      const summary = `Proposed ${ruleEvents.length} ${parsed.data.intensity} edit${ruleEvents.length === 1 ? "" : "s"} from transcript & safe zones (instant rules, no LLM needed).`;
+      const nextChat = [
+        ...currentEdl.chatHistory,
+        { id: `msg-a-${Date.now()}`, role: "assistant" as const, text: summary, createdAtIso: new Date().toISOString() },
+      ];
+      const saved = saveEdl(id, {
+        ...currentEdl,
+        intensity: parsed.data.intensity,
+        events: [...manualEvents, ...ruleEvents],
+        chatHistory: nextChat,
+      });
+      return NextResponse.json({
+        edl: saved,
+        summary,
+        rejectedCount: 0,
+        rejectedReasons: [],
+        modelId: "rules-engine",
+        elapsedMs: Date.now() - started,
+      });
+    }
 
-    const saved = saveEdl(id, { ...out.edl, chatHistory: nextChat });
-    return NextResponse.json({
-      edl: saved,
-      summary: out.summary,
-      rejectedCount: out.rejectedCount,
-      rejectedReasons: out.rejectedReasons,
-      modelId: out.modelId,
-      elapsedMs: out.elapsedMs,
-    });
+    // 3. Local Ollama LLM mode (with safe rules fallback when mode === "auto")
+    try {
+      const planner = new OllamaPlanner();
+      const out = await planner.proposeEditPlan({
+        transcript,
+        currentEdl,
+        format: project.format,
+        intensity: parsed.data.intensity,
+        command: parsed.data.command,
+      });
+
+      const nextChat = [
+        ...out.edl.chatHistory,
+        ...(parsed.data.command
+          ? [
+              {
+                id: `msg-u-${Date.now()}`,
+                role: "user" as const,
+                text: parsed.data.command,
+                createdAtIso: new Date().toISOString(),
+              },
+            ]
+          : []),
+        {
+          id: `msg-a-${Date.now() + 1}`,
+          role: "assistant" as const,
+          text: `${out.summary}${out.rejectedCount > 0 ? ` (${out.rejectedCount} ungrounded suggestion${out.rejectedCount > 1 ? "s" : ""} rejected safely.)` : ""}`,
+          createdAtIso: new Date().toISOString(),
+        },
+      ];
+
+      const saved = saveEdl(id, { ...out.edl, chatHistory: nextChat });
+      return NextResponse.json({
+        edl: saved,
+        summary: out.summary,
+        rejectedCount: out.rejectedCount,
+        rejectedReasons: out.rejectedReasons,
+        modelId: out.modelId,
+        elapsedMs: out.elapsedMs,
+      });
+    } catch (llmErr) {
+      if (parsed.data.mode === "llm") throw llmErr;
+      const ruleEvents = buildRulesBasedEdlEvents({
+        transcript,
+        edl: currentEdl,
+        brand: project.brand,
+        intensity: parsed.data.intensity,
+      });
+      const manualEvents = currentEdl.events.filter((ev) => ev.source === "manual");
+      const summary = `Ollama unavailable — applied ${ruleEvents.length} instant rule-based edits instead.`;
+      const nextChat = [
+        ...currentEdl.chatHistory,
+        { id: `msg-a-${Date.now()}`, role: "assistant" as const, text: summary, createdAtIso: new Date().toISOString() },
+      ];
+      const saved = saveEdl(id, {
+        ...currentEdl,
+        intensity: parsed.data.intensity,
+        events: [...manualEvents, ...ruleEvents],
+        chatHistory: nextChat,
+      });
+      return NextResponse.json({
+        edl: saved,
+        summary,
+        rejectedCount: 0,
+        rejectedReasons: [],
+        modelId: "rules-fallback",
+        elapsedMs: Date.now() - started,
+      });
+    }
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Edit director unavailable" },

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CompositionOverlay } from "@/components/composition-overlay";
 import { StudioHeader } from "@/components/studio-header";
 import { ViewportGuard } from "@/components/viewport-guard";
-import { CTA_LABELS, TEMPLATE_LABELS } from "@/lib/composition/templates";
+import { CAPTION_STYLE_PRESETS, CTA_LABELS, TEMPLATE_LABELS } from "@/lib/composition/templates";
 import {
   buildCaptionCues,
   buildSegmentsFromEdits,
@@ -39,12 +39,7 @@ interface JobStatus {
   error: string | null;
 }
 
-const CAPTION_STYLES: ReadonlyArray<{ id: CaptionStyleId; label: string }> = [
-  { id: "clean", label: "Clean" },
-  { id: "bold", label: "Bold" },
-  { id: "boxed", label: "Boxed" },
-  { id: "minimal", label: "Minimal" },
-];
+const CAPTION_STYLES = CAPTION_STYLE_PRESETS;
 
 export default function EditPage() {
   const { id } = useParams<{ id: string }>();
@@ -433,14 +428,14 @@ export default function EditPage() {
     commitChange({ ...transcript, words: nextWords }, { ...edl, segments: nextSegs });
   };
 
-  const runDirector = async (command?: string) => {
+  const runDirector = async (command?: string, mode: "rules" | "auto" = "rules") => {
     setAiBusy(true);
     setAiMessage(null);
     try {
       const res = await fetch(`/api/projects/${id}/director`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intensity, ...(command ? { command } : {}) }),
+        body: JSON.stringify({ intensity, mode, ...(command ? { command } : {}) }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         edl?: Edl;
@@ -461,6 +456,102 @@ export default function EditPage() {
     } finally {
       setAiBusy(false);
     }
+  };
+
+  const updateEvent = (eventId: string, updater: (ev: EdlEvent) => EdlEvent) => {
+    if (!edl) return;
+    commitChange(transcript, {
+      ...edl,
+      events: edl.events.map((ev) => (ev.id === eventId ? updater(ev) : ev)),
+    });
+  };
+
+  const shiftAllTimings = (deltaSec: number) => {
+    if (!transcript || !edl || !project?.sourceMedia) return;
+    const maxSec = Math.max(0.5, project.sourceMedia.durationMs / 1000);
+    const nextWords = transcript.words.map((w) => ({
+      ...w,
+      startSec: Number(Math.max(0, Math.min(maxSec, w.startSec + deltaSec)).toFixed(2)),
+      endSec: Number(Math.max(0.04, Math.min(maxSec, w.endSec + deltaSec)).toFixed(2)),
+    }));
+    const nextSegs = buildSegmentsFromEdits(maxSec, nextWords, preservedPauseCuts(edl));
+    commitChange({ ...transcript, words: nextWords }, { ...edl, segments: nextSegs });
+  };
+
+  const mergeWithNext = (wordId: string) => {
+    if (!transcript || !edl || !project?.sourceMedia) return;
+    const idx = transcript.words.findIndex((w) => w.id === wordId);
+    if (idx < 0 || idx >= transcript.words.length - 1) return;
+    const cur = transcript.words[idx]!;
+    const nxt = transcript.words[idx + 1]!;
+    const merged: TranscriptWord = {
+      ...cur,
+      text: `${cur.text} ${nxt.text}`.trim(),
+      endSec: Math.max(cur.endSec, nxt.endSec),
+      edited: true,
+    };
+    const nextWords = [
+      ...transcript.words.slice(0, idx),
+      merged,
+      ...transcript.words.slice(idx + 2),
+    ];
+    const nextSegs = buildSegmentsFromEdits(
+      Math.max(0.5, project.sourceMedia.durationMs / 1000),
+      nextWords,
+      preservedPauseCuts(edl),
+    );
+    commitChange({ ...transcript, words: nextWords }, { ...edl, segments: nextSegs });
+    setEditingWordId(null);
+  };
+
+  const splitWord = (wordId: string) => {
+    if (!transcript || !edl || !project?.sourceMedia) return;
+    const idx = transcript.words.findIndex((w) => w.id === wordId);
+    if (idx < 0) return;
+    const cur = transcript.words[idx]!;
+    const parts = cur.text.trim().split(/\s+/);
+    const leftText = parts.length > 1 ? parts[0]! : cur.text.slice(0, Math.max(1, Math.floor(cur.text.length / 2)));
+    const rightText = parts.length > 1 ? parts.slice(1).join(" ") : cur.text.slice(Math.max(1, Math.floor(cur.text.length / 2)));
+    if (!rightText) return;
+    const mid = Number(((cur.startSec + cur.endSec) / 2).toFixed(2));
+    const w1: TranscriptWord = { ...cur, text: leftText, endSec: Math.max(cur.startSec + 0.04, mid), edited: true };
+    const w2: TranscriptWord = { ...cur, id: `${cur.id}-b-${Date.now()}`, text: rightText, startSec: mid, endSec: Math.max(mid + 0.04, cur.endSec), edited: true };
+    const nextWords = [...transcript.words.slice(0, idx), w1, w2, ...transcript.words.slice(idx + 1)];
+    const nextSegs = buildSegmentsFromEdits(
+      Math.max(0.5, project.sourceMedia.durationMs / 1000),
+      nextWords,
+      preservedPauseCuts(edl),
+    );
+    commitChange({ ...transcript, words: nextWords }, { ...edl, segments: nextSegs });
+    setEditingWordId(null);
+  };
+
+  const saveWordToDictionary = async (fromText: string, toText: string) => {
+    const from = fromText.trim();
+    const to = toText.trim();
+    if (!from || !to || from.toLowerCase() === to.toLowerCase()) return;
+    await fetch("/api/dictionary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to }),
+    }).catch(() => {});
+  };
+
+  const replaceAllMatching = (fromText: string, toText: string) => {
+    if (!transcript || !edl || !project?.sourceMedia) return;
+    const needle = fromText.trim().toLowerCase();
+    const repl = toText.trim();
+    if (!needle || !repl) return;
+    const nextWords = transcript.words.map((w) =>
+      w.text.toLowerCase() === needle ? { ...w, text: repl, edited: true } : w,
+    );
+    const nextSegs = buildSegmentsFromEdits(
+      Math.max(0.5, project.sourceMedia.durationMs / 1000),
+      nextWords,
+      preservedPauseCuts(edl),
+    );
+    commitChange({ ...transcript, words: nextWords }, { ...edl, segments: nextSegs });
+    void saveWordToDictionary(fromText, toText);
   };
 
   const toggleEventEnabled = (eventId: string) => {
@@ -751,17 +842,44 @@ export default function EditPage() {
                 >
                   Remove fillers
                 </button>
+                <button
+                  type="button"
+                  onClick={() => shiftAllTimings(-0.05)}
+                  title="Shift all caption timings 50ms earlier"
+                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-1.5 py-1"
+                >
+                  −50ms
+                </button>
+                <button
+                  type="button"
+                  onClick={() => shiftAllTimings(0.05)}
+                  title="Shift all caption timings 50ms later"
+                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-1.5 py-1"
+                >
+                  +50ms
+                </button>
                 <select
                   aria-label="Caption style"
                   value={edl.captionStyle}
-                  onChange={(e) =>
-                    commitChange(transcript, { ...edl, captionStyle: e.target.value as CaptionStyleId })
-                  }
+                  onChange={(e) => {
+                    const nextStyle = e.target.value as CaptionStyleId;
+                    const preset = CAPTION_STYLE_PRESETS.find((p) => p.id === nextStyle);
+                    commitChange(transcript, { ...edl, captionStyle: nextStyle });
+                    if (preset && project) {
+                      const nextBrand = { ...project.brand, captionFont: preset.recommendedFont };
+                      setProject({ ...project, brand: nextBrand });
+                      void fetch(`/api/projects/${id}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ brand: nextBrand }),
+                      });
+                    }
+                  }}
                   className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1"
                 >
                   {CAPTION_STYLES.map((s) => (
                     <option key={s.id} value={s.id}>
-                      Style: {s.label}
+                      {s.label}
                     </option>
                   ))}
                 </select>
@@ -814,18 +932,51 @@ export default function EditPage() {
                           key={w.id}
                           onSubmit={(e) => {
                             e.preventDefault();
+                            void saveWordToDictionary(w.text, editingWordText);
                             saveWordEdit(w);
                           }}
-                          className="inline-flex"
+                          className="inline-flex flex-wrap items-center gap-1 rounded border border-[var(--stage-fg)] bg-[var(--stage-bg)] p-1"
                         >
                           <input
                             type="text"
                             autoFocus
                             value={editingWordText}
                             onChange={(e) => setEditingWordText(e.target.value)}
-                            onBlur={() => saveWordEdit(w)}
-                            className="w-24 rounded border border-[var(--stage-fg)] bg-[var(--stage-bg)] px-1 text-xs"
+                            className="w-24 rounded bg-transparent px-1 text-xs outline-none"
                           />
+                          <button
+                            type="submit"
+                            className="rounded bg-[var(--stage-fg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--stage-bg)]"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            title="Replace all matching words and remember in dictionary"
+                            onClick={() => {
+                              replaceAllMatching(w.text, editingWordText);
+                              setEditingWordId(null);
+                            }}
+                            className="rounded border border-[var(--stage-line)] px-1 py-0.5 text-[10px]"
+                          >
+                            All
+                          </button>
+                          <button
+                            type="button"
+                            title="Merge with next word"
+                            onClick={() => mergeWithNext(w.id)}
+                            className="rounded border border-[var(--stage-line)] px-1 py-0.5 text-[10px]"
+                          >
+                            Merge
+                          </button>
+                          <button
+                            type="button"
+                            title="Split into two words"
+                            onClick={() => splitWord(w.id)}
+                            className="rounded border border-[var(--stage-line)] px-1 py-0.5 text-[10px]"
+                          >
+                            Split
+                          </button>
                         </form>
                       );
                     }
@@ -1106,6 +1257,71 @@ export default function EditPage() {
                           </button>
                         </div>
                         <p className="text-[11px] text-[var(--stage-muted)]">{ev.reason}</p>
+                        {ev.type === "cta" && (
+                          <div className="grid grid-cols-3 gap-1 pt-1 text-[10px] text-[var(--stage-muted)]">
+                            <label className="flex flex-col gap-0.5">
+                              <span>X {Math.round(ev.positionX * 100)}%</span>
+                              <input
+                                type="range"
+                                min={0.12}
+                                max={0.88}
+                                step={0.02}
+                                value={ev.positionX}
+                                onChange={(e) =>
+                                  updateEvent(ev.id, (cur) =>
+                                    cur.type === "cta" ? { ...cur, positionX: Number(e.target.value) } : cur,
+                                  )
+                                }
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span>Y {Math.round(ev.positionY * 100)}%</span>
+                              <input
+                                type="range"
+                                min={0.12}
+                                max={0.88}
+                                step={0.02}
+                                value={ev.positionY}
+                                onChange={(e) =>
+                                  updateEvent(ev.id, (cur) =>
+                                    cur.type === "cta" ? { ...cur, positionY: Number(e.target.value) } : cur,
+                                  )
+                                }
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span>Size {Math.round((ev.scale ?? 1) * 100)}%</span>
+                              <input
+                                type="range"
+                                min={0.6}
+                                max={1.6}
+                                step={0.05}
+                                value={ev.scale ?? 1}
+                                onChange={(e) =>
+                                  updateEvent(ev.id, (cur) =>
+                                    cur.type === "cta" ? { ...cur, scale: Number(e.target.value) } : cur,
+                                  )
+                                }
+                              />
+                            </label>
+                          </div>
+                        )}
+                        {ev.type === "graphic" && (ev.template === "keyword" || ev.template === "title" || ev.template === "lower_third" || ev.template === "quote" || ev.template === "chapter" || ev.template === "stat" || ev.template === "screen_callout") && (
+                          <input
+                            type="text"
+                            value={ev.props.text ?? ev.props.title ?? ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              updateEvent(ev.id, (cur) =>
+                                cur.type === "graphic"
+                                  ? { ...cur, props: { ...cur.props, text: val, title: val } }
+                                  : cur,
+                              );
+                            }}
+                            placeholder="Overlay text"
+                            className="mt-1 w-full rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-1.5 py-0.5 text-[11px]"
+                          />
+                        )}
                       </div>
                     ))
                   )}

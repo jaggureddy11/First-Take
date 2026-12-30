@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { APP_CONFIG } from "@/lib/config/app";
+import { BrandWordmark } from "@/components/brand-wordmark";
 import { opfsStorage } from "@/lib/opfs-storage";
 import type { RecoverableSessionSummary } from "@/lib/providers/storage";
 import type { Project } from "@/lib/schemas/project";
@@ -225,8 +225,8 @@ export default function HomeLibraryPage() {
       />
       <header className="border-b border-[var(--line-light)] bg-[var(--surface-light)]">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-6">
-          <div className="flex items-baseline gap-3">
-            <span className="text-base font-semibold tracking-tight">{APP_CONFIG.name}</span>
+          <div className="flex items-center gap-3">
+            <BrandWordmark theme="light" size="md" />
             <span className="text-xs text-[var(--muted-light)]">Local video studio</span>
           </div>
           <div className="flex items-center gap-2">

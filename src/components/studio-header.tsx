@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { APP_CONFIG } from "@/lib/config/app";
+import { BrandWordmark } from "@/components/brand-wordmark";
 
 export type StudioStep = "plan" | "setup" | "record" | "edit" | "brand" | "export";
 
@@ -46,9 +46,9 @@ export function StudioHeader({
       <div className="flex min-w-0 items-center gap-3">
         <Link
           href="/"
-          className="text-sm font-semibold tracking-tight whitespace-nowrap hover:opacity-80"
+          className="inline-flex items-center whitespace-nowrap hover:opacity-85 transition-opacity"
         >
-          {APP_CONFIG.name}
+          <BrandWordmark theme={isDark ? "dark" : "light"} size="sm" />
         </Link>
         <span className={`text-xs ${mutedCls}`} aria-hidden="true">/</span>
         <span className="truncate text-xs font-medium max-w-[180px]" title={projectTitle}>

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { APP_CONFIG } from "@/lib/config/app";
+import { BrandWordmark } from "@/components/brand-wordmark";
 import { RATIO_OPTIONS, type AspectRatio } from "@/lib/framing";
 import { FORMAT_GUIDANCE, type Project, type ProjectFormat } from "@/lib/schemas/project";
 
@@ -51,8 +51,8 @@ export default function StartPage() {
     <div className="min-h-screen bg-[var(--bg-light)] text-[var(--text-light)]">
       <header className="border-b border-[var(--line-light)] bg-[var(--surface-light)]">
         <div className="mx-auto flex h-14 max-w-4xl items-center justify-between px-6">
-          <Link href="/" className="text-base font-semibold tracking-tight">
-            {APP_CONFIG.name}
+          <Link href="/" className="inline-flex items-center hover:opacity-85 transition-opacity">
+            <BrandWordmark theme="light" size="md" />
           </Link>
           <Link href="/" className="text-xs text-[var(--muted-light)] hover:underline">
             Back to projects

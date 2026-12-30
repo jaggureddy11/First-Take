@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { BrandWordmark } from "@/components/brand-wordmark";
 import { APP_CONFIG } from "@/lib/config/app";
 
 const MIN_WIDTH = 1280;
@@ -40,7 +41,9 @@ export function ViewportGuard({
               : "border-[var(--line-light)] bg-[var(--surface-light)]"
           }`}
         >
-          <h1 className="text-base font-semibold">{APP_CONFIG.name}</h1>
+          <h1 className="flex justify-center">
+            <BrandWordmark theme={isDark ? "dark" : "light"} size="md" />
+          </h1>
           <p className={`text-sm ${isDark ? "text-[var(--stage-muted)]" : "text-[var(--muted-light)]"}`}>
             Open {APP_CONFIG.name} on a laptop or desktop window at least 1280×600.
           </p>

@@ -10,6 +10,7 @@ import {
 } from "@/lib/capture/types";
 import { startMediaRecorderCapture } from "@/lib/capture/media-recorder-pipeline";
 import { startWebCodecsCapture } from "@/lib/capture/webcodecs-pipeline";
+import { BrandWordmark } from "@/components/brand-wordmark";
 import { APP_CONFIG } from "@/lib/config/app";
 import { getSafeZoneInsets } from "@/lib/config/safe-zones";
 import {
@@ -762,7 +763,9 @@ export default function StudioPage() {
         className="flex min-h-screen items-center justify-center bg-[var(--stage-bg)] p-8 text-center text-[var(--stage-fg)]"
       >
         <div className="max-w-md space-y-2 rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] p-6">
-          <h1 className="text-base font-semibold">{APP_CONFIG.name}</h1>
+          <h1 className="flex justify-center">
+            <BrandWordmark theme="dark" size="md" />
+          </h1>
           <p className="text-sm text-[var(--stage-muted)]">
             Open {APP_CONFIG.name} on a laptop or desktop window at least 1280×600 to record.
           </p>
@@ -779,7 +782,7 @@ export default function StudioPage() {
       {/* Compact top bar */}
       <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[var(--stage-line)] px-4">
         <div className="flex items-center gap-3">
-          <span className="text-sm font-semibold tracking-tight">{APP_CONFIG.name}</span>
+          <BrandWordmark theme="dark" size="sm" />
           {actualSettings && actualSettings.width > 0 ? (
             <span className="text-xs text-[var(--stage-muted)]">
               Camera: {formatRealResolution(actualSettings.width, actualSettings.height)} @{" "}

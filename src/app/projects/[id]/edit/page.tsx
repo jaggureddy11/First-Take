@@ -68,7 +68,6 @@ export default function EditPage() {
   const [dictionary, setDictionary] = useState<Record<string, string>>({});
   const [playbackRate, setPlaybackRate] = useState(1);
   const [transcriptQuery, setTranscriptQuery] = useState("");
-  const [sarvamConfigured, setSarvamConfigured] = useState(false);
   const [future, setFuture] = useState<Array<{ transcript: Transcript | null; edl: Edl }>>([]);
 
   const [loading, setLoading] = useState(true);
@@ -77,7 +76,6 @@ export default function EditPage() {
 
   // Captioning controls
   const [language, setLanguage] = useState<CaptionLanguage>("en");
-  const [tier, setTier] = useState<"draft" | "accurate">("draft");
   const [customWordsRaw, setCustomWordsRaw] = useState("");
   const [transcribeJob, setTranscribeJob] = useState<JobStatus | null>(null);
   const [editingWordId, setEditingWordId] = useState<string | null>(null);
@@ -190,12 +188,6 @@ export default function EditPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { dictionary?: Record<string, string> } | null) => {
         if (d?.dictionary) setDictionary(d.dictionary);
-      })
-      .catch(() => {});
-    void fetch("/api/tools")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { sarvam?: { configured?: boolean } } | null) => {
-        if (d?.sarvam?.configured) setSarvamConfigured(true);
       })
       .catch(() => {});
   }, [id]);
@@ -365,7 +357,7 @@ export default function EditPage() {
     const res = await fetch(`/api/projects/${id}/transcribe`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ language, tier, customWords }),
+      body: JSON.stringify({ language, tier: "accurate", customWords }),
     });
     const body = (await res.json().catch(() => ({}))) as { jobId?: string; error?: string };
     if (!res.ok || !body.jobId) {
@@ -534,7 +526,7 @@ export default function EditPage() {
       );
       if (command) setChatInput("");
     } catch (err) {
-      setAiMessage(err instanceof Error ? err.message : "Could not reach Sarvam AI.");
+      setAiMessage(err instanceof Error ? err.message : "Could not generate AI suggestions.");
     } finally {
       setAiBusy(false);
     }
@@ -1002,7 +994,6 @@ export default function EditPage() {
   const scale = frameW > 0 && crop.width > 0 ? frameW / crop.width : 1;
   const cx = crop.x + crop.width / 2 - crop.effectiveWidth / 2;
   const cy = crop.y + crop.height / 2 - crop.effectiveHeight / 2;
-  const selectedLangMeta = LANGUAGE_OPTIONS.find((l) => l.id === language);
 
   return (
     <ViewportGuard theme="dark">
@@ -1063,46 +1054,20 @@ export default function EditPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 text-xs">
+              <div className="text-xs">
                 <select
                   aria-label="Caption language"
                   value={language}
                   onChange={(e) => setLanguage(e.target.value as CaptionLanguage)}
-                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1"
+                  className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1.5"
                 >
                   {LANGUAGE_OPTIONS.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.label}{l.testedOnRealClips ? "" : " (untested)"}
+                      {l.label}
                     </option>
                   ))}
                 </select>
-                {sarvamConfigured ? (
-                  <div
-                    title="Cloud speech-to-text powered by Sarvam AI (server-side key)"
-                    className="flex items-center justify-center rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-[11px] font-medium text-[var(--stage-fg)]"
-                  >
-                    Saaras v4
-                  </div>
-                ) : language === "tenglish" || language === "hinglish" ? (
-                  <div className="flex items-center justify-center rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-[11px] text-[var(--stage-muted)]">
-                    {language === "hinglish" ? "Apex (local)" : "Turbo (local)"}
-                  </div>
-                ) : (
-                  <select
-                    aria-label="Model quality"
-                    value={tier}
-                    onChange={(e) => setTier(e.target.value as "draft" | "accurate")}
-                    className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1"
-                  >
-                    <option value="draft">Fast draft (base)</option>
-                    <option value="accurate">Accurate (turbo)</option>
-                  </select>
-                )}
               </div>
-
-              {selectedLangMeta && !selectedLangMeta.testedOnRealClips && (
-                <p className="text-[11px] text-[var(--stage-muted)]">{selectedLangMeta.note}</p>
-              )}
 
               <input
                 type="text"
@@ -1163,15 +1128,30 @@ export default function EditPage() {
                 )}
               </div>
 
-              {transcribeJob && transcribeJob.status !== "done" && (
-                <p className="text-[11px] text-[var(--stage-muted)]">
-                  {transcribeJob.status === "error" ? transcribeJob.error : transcribeJob.stage}
-                </p>
+              {transcribeJob && transcribeJob.status === "running" && (
+                <div className="space-y-1">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--stage-bg)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--stage-fg)] transition-all duration-300 ease-out"
+                      style={{ width: `${Math.max(6, Math.min(100, transcribeJob.percent))}%` }}
+                    />
+                  </div>
+                  <p className="flex items-center justify-between text-[11px] text-[var(--stage-muted)] tabular-nums">
+                    <span className="flex items-center gap-1.5">
+                      <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--stage-fg)]" />
+                      {transcribeJob.stage || "Generating captions…"}
+                    </span>
+                    <span>{transcribeJob.percent}%</span>
+                  </p>
+                </div>
+              )}
+              {transcribeJob && transcribeJob.status === "error" && (
+                <p className="text-[11px] text-[var(--stage-fg)]">{transcribeJob.error}</p>
               )}
               {error && <p className="text-[11px] text-[var(--stage-fg)]">{error}</p>}
-              {transcript && (
+              {transcript && transcribeJob?.status !== "running" && (
                 <p className="text-[11px] text-[var(--stage-muted)] tabular-nums">
-                  {transcript.modelId} · {(transcript.elapsedMs / 1000).toFixed(1)}s on CPU · {transcript.words.length} words
+                  {transcript.words.length} words · {(transcript.elapsedMs / 1000).toFixed(1)}s
                 </p>
               )}
             </div>
@@ -1245,7 +1225,7 @@ export default function EditPage() {
             >
               {!transcript && (
                 <p className="text-xs text-[var(--stage-muted)]">
-                  Click Generate captions to run local whisper.cpp on this recording. Click any word afterward to edit text or cut it from the video.
+                  Click Generate captions to create accurate subtitles automatically. Click any word afterward to edit text or cut it from the video.
                 </p>
               )}
 
@@ -1690,11 +1670,11 @@ export default function EditPage() {
                   <button
                     type="button"
                     disabled={aiBusy || !transcript}
-                    title="Ask Sarvam AI (sarvam-105b-conversations) to refine hook & keywords"
+                    title="Refine hook and key highlights automatically"
                     onClick={() => void runDirector(undefined, "auto")}
                     className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2.5 py-2 text-[11px] hover:border-[var(--stage-fg)] disabled:opacity-40"
                   >
-                    Sarvam AI
+                    Smart edit
                   </button>
                 </div>
 

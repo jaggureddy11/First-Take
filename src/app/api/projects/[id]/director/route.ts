@@ -223,7 +223,7 @@ export async function POST(req: Request, ctx: Ctx) {
         intensity: parsed.data.intensity,
       });
       const manualEvents = currentEdl.events.filter((ev) => ev.source === "manual");
-      const summary = `Sarvam AI unavailable — applied ${ruleEvents.length} instant rule-based edits instead.`;
+      const summary = `AI service unavailable — applied ${ruleEvents.length} instant rule-based edits instead.`;
       const nextChat = [
         ...currentEdl.chatHistory,
         { id: `msg-a-${Date.now()}`, role: "assistant" as const, text: summary, createdAtIso: new Date().toISOString() },

@@ -39,11 +39,7 @@ export async function POST(req: Request, ctx: Ctx) {
 
     const sourcePath = getProjectSourcePath(id, project.sourceMedia.filename);
     const useSarvam = Boolean(process.env.SARVAM_API_KEY?.trim());
-    const job = createJob(
-      id,
-      "transcribe",
-      useSarvam ? "Starting Sarvam Saaras v4…" : "Starting local transcription…",
-    );
+    const job = createJob(id, "transcribe", "Preparing audio…");
     const transcriber = useSarvam ? new SarvamTranscriber() : new WhisperCppTranscriber();
 
     void transcriber

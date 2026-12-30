@@ -220,7 +220,7 @@ export class SarvamTranscriber implements Transcriber {
     const normWav = path.join(tmpDir, "audio16k.wav");
 
     try {
-      options.onProgress?.(6, "Normalizing audio for Sarvam Saaras v4…");
+      options.onProgress?.(6, "Preparing audio…");
       await runFfmpeg(
         [
           "-y",
@@ -288,8 +288,8 @@ export class SarvamTranscriber implements Transcriber {
         options.onProgress?.(
           pct,
           numChunks > 1
-            ? `Transcribing with Sarvam AI (${i + 1}/${numChunks})…`
-            : "Transcribing with Sarvam Saaras v4…",
+            ? `Generating captions (${i + 1}/${numChunks})…`
+            : "Generating captions…",
         );
 
         const data = await callSarvamSttChunk({

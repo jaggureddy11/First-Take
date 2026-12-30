@@ -5,11 +5,23 @@ import path from "node:path";
 const DRIFT_THRESHOLD_MS = 100;
 
 function parseArgs(argv) {
-  const args = { file: null, transcodeTo: null, claps: [10, 300, 590], videoClaps: null };
+  const args = {
+    file: null,
+    transcodeTo: null,
+    claps: [5, 55],
+    videoClaps: null,
+    extractClapFramesDir: null,
+    windowHalfSec: 0.25,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--transcode-mp4" && argv[i + 1]) {
       args.transcodeTo = argv[++i];
+    } else if (a === "--extract-clap-frames" && argv[i + 1]) {
+      args.extractClapFramesDir = argv[++i];
+    } else if (a.startsWith("--window-half-sec=")) {
+      const n = Number(a.slice("--window-half-sec=".length));
+      if (Number.isFinite(n) && n > 0 && n <= 2) args.windowHalfSec = n;
     } else if (a.startsWith("--claps=")) {
       args.claps = a
         .slice("--claps=".length)
@@ -108,6 +120,77 @@ function detectAudioClapOnset(file, windowStartSec, windowDurSec) {
   };
 }
 
+function extractClapFrames(file, clapIndex, centerSec, halfSec, outDir) {
+  fs.mkdirSync(outDir, { recursive: true });
+  const winStart = Math.max(0, centerSec - halfSec);
+  const winDur = halfSec * 2;
+  // Query exact decoded frame PTS inside the window via ffprobe (no drawtext needed).
+  const probeRaw = execFileSync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-select_streams",
+      "v:0",
+      "-read_intervals",
+      `${winStart.toFixed(3)}%${(winStart + winDur + 0.1).toFixed(3)}`,
+      "-show_entries",
+      "frame=best_effort_timestamp_time",
+      "-of",
+      "json",
+      file,
+    ],
+    { encoding: "utf8" },
+  );
+  const parsed = JSON.parse(probeRaw);
+  const ptsList = (parsed.frames || [])
+    .map((f) => Number(f.best_effort_timestamp_time))
+    .filter((t) => Number.isFinite(t) && t >= winStart && t <= winStart + winDur);
+
+  const rawPattern = path.join(outDir, `clap-${clapIndex}-raw-%03d.png`);
+  execFileSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-v",
+      "error",
+      "-ss",
+      winStart.toFixed(3),
+      "-t",
+      winDur.toFixed(3),
+      "-i",
+      file,
+      "-vsync",
+      "0",
+      "-vf",
+      "scale=480:-1",
+      rawPattern,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+
+  const rawFiles = fs
+    .readdirSync(outDir)
+    .filter((f) => f.startsWith(`clap-${clapIndex}-raw-`) && f.endsWith(".png"))
+    .sort();
+
+  const frames = [];
+  for (let i = 0; i < rawFiles.length; i++) {
+    const ptsSec = i < ptsList.length ? Number(ptsList[i].toFixed(4)) : null;
+    const oldPath = path.join(outDir, rawFiles[i]);
+    const label = ptsSec !== null ? `t${ptsSec.toFixed(3)}s` : `f${String(i + 1).padStart(3, "0")}`;
+    const newName = `clap-${clapIndex}-${String(i + 1).padStart(2, "0")}-${label}.png`;
+    const newPath = path.join(outDir, newName);
+    fs.renameSync(oldPath, newPath);
+    frames.push({
+      file: newPath,
+      ptsSec,
+      deltaFromAudioMs: ptsSec !== null ? Number(((ptsSec - centerSec) * 1000).toFixed(1)) : null,
+    });
+  }
+  return { windowStartSec: Number(winStart.toFixed(4)), windowEndSec: Number((winStart + winDur).toFixed(4)), frames };
+}
+
 function transcodeToAacMp4(input, output) {
   execFileSync(
     "ffmpeg",
@@ -132,7 +215,7 @@ function transcodeToAacMp4(input, output) {
 const args = parseArgs(process.argv.slice(2));
 if (!args.file) {
   console.error(
-    "Usage: node scripts/measure-av-sync.mjs <file> [--claps=10,300,590] [--video-claps=10.01,300.02,590.03] [--transcode-mp4 out.mp4]",
+    "Usage: node scripts/measure-av-sync.mjs <file> [--claps=5,55] [--video-claps=5.01,55.02] [--extract-clap-frames <dir>] [--window-half-sec=0.25] [--transcode-mp4 out.mp4]",
   );
   process.exit(1);
 }
@@ -181,34 +264,52 @@ const report = {
 };
 
 if (aStream && durationSec > 0) {
-  for (const target of args.claps) {
+  for (let idx = 0; idx < args.claps.length; idx++) {
+    const target = args.claps[idx];
     if (target >= durationSec) continue;
-    const winStart = Math.max(0, target - 5);
-    const winDur = Math.min(10, durationSec - winStart);
+    const winStart = Math.max(0, target - 4);
+    const winDur = Math.min(8, durationSec - winStart);
     const peak = detectAudioClapOnset(inputPath, winStart, winDur);
-    report.clapCandidates.push({ targetSec: target, audioPeak: peak });
+    let frameStrip = null;
+    if (args.extractClapFramesDir && peak) {
+      frameStrip = extractClapFrames(
+        inputPath,
+        idx + 1,
+        peak.timeSec,
+        args.windowHalfSec,
+        path.resolve(args.extractClapFramesDir),
+      );
+    }
+    report.clapCandidates.push({ clapIndex: idx + 1, targetSec: target, audioPeak: peak, frameStrip });
   }
 }
 
 if (args.videoClaps && args.videoClaps.length === report.clapCandidates.length) {
   const pairs = report.clapCandidates
     .map((c, idx) => ({
+      clapIndex: c.clapIndex,
       targetSec: c.targetSec,
-      audioSec: c.audioPeak?.timeSec ?? null,
-      videoSec: args.videoClaps[idx],
+      audioPeakSec: c.audioPeak?.timeSec ?? null,
+      audioPeakAmplitude: c.audioPeak?.peakAmplitude ?? null,
+      videoFrameSec: args.videoClaps[idx],
     }))
-    .filter((p) => p.audioSec !== null)
-    .map((p) => ({
-      ...p,
-      driftMs: Number(((p.videoSec - p.audioSec) * 1000).toFixed(2)),
-    }));
-  const maxAbsDriftMs =
-    pairs.length > 0 ? Math.max(...pairs.map((p) => Math.abs(p.driftMs))) : null;
+    .filter((p) => p.audioPeakSec !== null)
+    .map((p) => {
+      const offsetMs = Number(((p.videoFrameSec - p.audioPeakSec) * 1000).toFixed(2));
+      return {
+        ...p,
+        offsetMs,
+        passed: Math.abs(offsetMs) < DRIFT_THRESHOLD_MS,
+      };
+    });
+  const maxAbsOffsetMs =
+    pairs.length > 0 ? Math.max(...pairs.map((p) => Math.abs(p.offsetMs))) : null;
+  const anyFailed = pairs.some((p) => !p.passed);
   report.driftCheck = {
     thresholdMs: DRIFT_THRESHOLD_MS,
     pairs,
-    maxAbsDriftMs,
-    passed: maxAbsDriftMs !== null ? maxAbsDriftMs < DRIFT_THRESHOLD_MS : null,
+    maxAbsOffsetMs,
+    passed: pairs.length > 0 ? !anyFailed : null,
   };
 }
 
@@ -250,9 +351,13 @@ if (report.decode.errorCount > 0) {
   failed = true;
 }
 if (report.driftCheck && report.driftCheck.passed === false) {
-  console.error(
-    `FAIL: max |drift| ${report.driftCheck.maxAbsDriftMs} ms >= ${DRIFT_THRESHOLD_MS} ms`,
-  );
+  for (const p of report.driftCheck.pairs) {
+    if (!p.passed) {
+      console.error(
+        `FAIL: clap #${p.clapIndex} (${p.targetSec}s) offset ${p.offsetMs} ms (video ${p.videoFrameSec}s vs audio ${p.audioPeakSec}s) exceeds < ${DRIFT_THRESHOLD_MS} ms`,
+      );
+    }
+  }
   failed = true;
 }
 if (report.video) {

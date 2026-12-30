@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { APP_CONFIG } from "@/lib/config/app";
-import { detectCaptureCapabilities, type CaptureSessionHandle } from "@/lib/capture/types";
+import {
+  detectCaptureCapabilities,
+  type AvcProfileId,
+  type CaptureSessionHandle,
+} from "@/lib/capture/types";
 import { startMediaRecorderCapture } from "@/lib/capture/media-recorder-pipeline";
 import { startWebCodecsCapture } from "@/lib/capture/webcodecs-pipeline";
 import { opfsStorage } from "@/lib/opfs-storage";
@@ -10,7 +14,12 @@ import { formatBytes, formatRealResolution } from "@/lib/sync";
 import { useSpikeStore, type TakeMode } from "@/stores/spike-store";
 import type { RecordingSessionManifest } from "@/lib/schemas/recording";
 
-const CLAP_WINDOWS_SEC: ReadonlyArray<{ at: number; label: string }> = [
+const DRY_RUN_CLAP_WINDOWS_SEC: ReadonlyArray<{ at: number; label: string }> = [
+  { at: 5, label: "Clap now (0:05)" },
+  { at: 55, label: "Clap now (0:55)" },
+];
+
+const SOAK_CLAP_WINDOWS_SEC: ReadonlyArray<{ at: number; label: string }> = [
   { at: 10, label: "Clap now (0:10)" },
   { at: 300, label: "Clap now (5:00)" },
   { at: 590, label: "Clap now (9:50)" },
@@ -49,6 +58,7 @@ export default function SpikePage() {
     capabilities,
     budget,
     pipeline,
+    avcProfile,
     takeMode,
     videoDevices,
     audioDevices,
@@ -65,6 +75,7 @@ export default function SpikePage() {
     setCapabilities,
     setBudget,
     setPipeline,
+    setAvcProfile,
     setTakeMode,
     setDevices,
     setSelectedVideoId,
@@ -280,7 +291,13 @@ export default function SpikePage() {
       setPhase("recording", "Recording…");
       const handle =
         pipeline === "webcodecs-mediabunny"
-          ? await startWebCodecsCapture({ sessionId, stream, capabilities, callbacks })
+          ? await startWebCodecsCapture({
+              sessionId,
+              stream,
+              capabilities,
+              avcProfile,
+              callbacks,
+            })
           : await startMediaRecorderCapture({ sessionId, stream, capabilities, callbacks });
       sessionRef.current = handle;
     } catch (err) {
@@ -288,6 +305,7 @@ export default function SpikePage() {
     }
   }, [
     appendSample,
+    avcProfile,
     capabilities,
     clearSamples,
     pipeline,
@@ -399,6 +417,7 @@ export default function SpikePage() {
     const report = {
       app: APP_CONFIG.name,
       pipeline,
+      avcProfile: pipeline === "webcodecs-mediabunny" ? avcProfile : null,
       takeMode,
       actualSettings,
       samples,
@@ -429,9 +448,15 @@ export default function SpikePage() {
   };
 
   const elapsedSec = telemetry ? telemetry.elapsedMs / 1000 : 0;
+  const clapWindows =
+    takeMode === "dry-run-60s"
+      ? DRY_RUN_CLAP_WINDOWS_SEC
+      : takeMode === "soak-600s"
+        ? SOAK_CLAP_WINDOWS_SEC
+        : null;
   const activeClapPrompt =
-    phase === "recording" && takeMode === "soak-600s"
-      ? CLAP_WINDOWS_SEC.find((w) => elapsedSec >= w.at - 2 && elapsedSec <= w.at + 4) ?? null
+    phase === "recording" && clapWindows
+      ? clapWindows.find((w) => elapsedSec >= w.at - 1 && elapsedSec <= w.at + 3) ?? null
       : null;
 
   const recoverableItems = sessions.filter(
@@ -707,6 +732,21 @@ export default function SpikePage() {
               </select>
             </label>
 
+            {pipeline === "webcodecs-mediabunny" && (
+              <label className="block space-y-1">
+                <span className="text-xs text-[var(--stage-muted)]">H.264 profile</span>
+                <select
+                  value={avcProfile}
+                  disabled={phase === "recording"}
+                  onChange={(e) => setAvcProfile(e.target.value as AvcProfileId)}
+                  className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs"
+                >
+                  <option value="high">High (avc1.6400)</option>
+                  <option value="baseline">Constrained Baseline (avc1.4200)</option>
+                </select>
+              </label>
+            )}
+
             <label className="block space-y-1">
               <span className="text-xs text-[var(--stage-muted)]">Take mode</span>
               <select
@@ -715,7 +755,7 @@ export default function SpikePage() {
                 onChange={(e) => setTakeMode(e.target.value as TakeMode)}
                 className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs"
               >
-                <option value="dry-run-60s">1-minute dry run</option>
+                <option value="dry-run-60s">1-minute dry run (claps at 0:05 / 0:55)</option>
                 <option value="soak-600s">10-minute drift run (claps at 0:10 / 5:00 / 9:50)</option>
                 <option value="free">Free take (manual stop)</option>
               </select>

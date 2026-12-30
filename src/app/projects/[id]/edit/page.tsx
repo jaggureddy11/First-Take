@@ -707,24 +707,31 @@ export default function EditPage() {
 
   const handleCtaPointerDrag = (eventId: string, e: React.PointerEvent<HTMLDivElement>) => {
     const container = e.currentTarget.parentElement;
-    if (!container) return;
+    if (!container || !edl) return;
     const rect = container.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
+    beginDrag();
+    const baseEdl = edl;
 
     const onMove = (me: PointerEvent) => {
       const x = Math.max(0.12, Math.min(0.88, (me.clientX - rect.left) / rect.width));
       const y = Math.max(0.12, Math.min(0.88, (me.clientY - rect.top) / rect.height));
-      updateEvent(eventId, (cur) =>
-        cur.type === "cta"
-          ? { ...cur, positionX: Number(x.toFixed(3)), positionY: Number(y.toFixed(3)) }
-          : cur,
-      );
+      const current = latestEdlRef.current ?? baseEdl;
+      updateLive({
+        ...current,
+        events: current.events.map((cur) =>
+          cur.id === eventId && cur.type === "cta"
+            ? { ...cur, positionX: Number(x.toFixed(3)), positionY: Number(y.toFixed(3)) }
+            : cur,
+        ),
+      });
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      endDrag();
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);

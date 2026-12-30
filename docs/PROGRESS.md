@@ -1,8 +1,14 @@
 # Progress — `firsttake` (`docs/GOAL.md`)
 
 **Updated:** 30 December 2026
-**Current Stage:** Core engine hardening shipped (`a407511` on `main`). Production server live at `http://127.0.0.1:3000`.
-**Active Baseline:** `main` (verified `pnpm typecheck`, `8/8` files / `72/72` unit tests, `check:licenses` `90` pkgs, `next build` without `sharp`)
+**Current Stage:** All audited editor & export bugs fixed and live at `http://127.0.0.1:3000`.
+**Active Baseline:** `main` (verified `pnpm typecheck`, `8/8` files / `73/73` unit tests, `check:licenses` `90` pkgs, `next build` without `sharp`)
+
+## Recent Milestones (`a407511` → HEAD)
+- [x] **Procedural SFX synthesis & mixing (`91f284d`):** `pop`, `click`, `chime`, `whoosh` synthesized via FFmpeg (`38.1x` realtime, `normalize=0`, zero copyright risk) with playhead triggers in `/edit`.
+- [x] **Waveform & Dictionary UI (`4ef284c`):** Cached FFmpeg `601`-bin audio waveform rendered inside `V1` clips (`/api/projects/[id]/waveform`) + collapsible Saved Replacements manager (`/api/dictionary`).
+- [x] **CapCut/NLE editing upgrades (`255eca7`):** Magnetic snap + visual guide, `0.5×–2×` playback speed, auto-scroll playhead, readable clip pill badge, Duplicate overlay, transcript search (click-to-jump), full `J/K/L` + arrow + `S`/`⌘B`/`Delete`/`⌘Z` shortcuts.
+- [x] **Audit fixes (this commit):** `handleCtaPointerDrag` Undo transaction, `/api/projects/[id]/srt` `captionWordsPerLine` parity, `V1` trim-edge magnetic snapping, and `progress_bar` moved off the `GFX` lane onto `FX` so overlays never hide behind it.
 
 ## Core Engine Fixes (`a407511`)
 - [x] **Real acoustic pause detection** (`silencedetect=noise=-32dB:d=0.45` with `0.12 s` speech padding) merged with word-gap pauses via `mergePauses()` (`src/lib/server/whisper-transcriber.ts`, `src/lib/edl.ts`).

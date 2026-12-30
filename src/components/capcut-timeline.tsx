@@ -237,20 +237,42 @@ export function CapCutTimeline({
     const startX = e.clientX;
     const origFrom = seg.from;
     const origTo = seg.to;
+    const segSpan = spans.find((sp) => sp.segment.id === seg.id);
 
     const onMove = (me: PointerEvent) => {
       const dt = (me.clientX - startX) / pxPerSec;
       if (side === "left") {
-        const nextFrom = Math.max(0, Math.min(origTo - 0.2, origFrom + dt));
+        let nextFrom = Math.max(0, Math.min(origTo - 0.2, origFrom + dt));
+        if (segSpan) {
+          const outEdge = segSpan.outStartSec + (nextFrom - origFrom);
+          const s = snapTime(outEdge);
+          if (s.snapped !== null) {
+            nextFrom = Math.max(0, Math.min(origTo - 0.2, origFrom + (s.snapped - segSpan.outStartSec)));
+            setSnapGuideSec(s.snapped);
+          } else {
+            setSnapGuideSec(null);
+          }
+        }
         onTrimSegment(seg.id, Number(nextFrom.toFixed(2)), origTo, true);
       } else {
-        const nextTo = Math.max(origFrom + 0.2, Math.min(sourceDurationSec, origTo + dt));
+        let nextTo = Math.max(origFrom + 0.2, Math.min(sourceDurationSec, origTo + dt));
+        if (segSpan) {
+          const outEdge = segSpan.outEndSec + (nextTo - origTo);
+          const s = snapTime(outEdge);
+          if (s.snapped !== null) {
+            nextTo = Math.max(origFrom + 0.2, Math.min(sourceDurationSec, origTo + (s.snapped - segSpan.outEndSec)));
+            setSnapGuideSec(s.snapped);
+          } else {
+            setSnapGuideSec(null);
+          }
+        }
         onTrimSegment(seg.id, origFrom, Number(nextTo.toFixed(2)), true);
       }
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      setSnapGuideSec(null);
       onDragEnd?.();
     };
     window.addEventListener("pointermove", onMove);
@@ -258,10 +280,17 @@ export function CapCutTimeline({
   };
 
   const overlayEvents = resolvedEvents.filter(
-    (r) => r.event.type === "graphic" || r.event.type === "cta",
+    (r) =>
+      (r.event.type === "graphic" && r.event.template !== "progress_bar") ||
+      r.event.type === "cta",
   );
   const fxEvents = resolvedEvents.filter(
-    (r) => r.event.type === "zoom" || r.event.type === "music" || r.event.type === "sound_effect" || r.event.type === "caption_style",
+    (r) =>
+      (r.event.type === "graphic" && r.event.template === "progress_bar") ||
+      r.event.type === "zoom" ||
+      r.event.type === "music" ||
+      r.event.type === "sound_effect" ||
+      r.event.type === "caption_style",
   );
 
   const selectedSegment =

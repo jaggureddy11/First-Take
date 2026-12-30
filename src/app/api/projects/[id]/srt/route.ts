@@ -20,7 +20,7 @@ export async function GET(_req: Request, ctx: Ctx) {
       Math.max(0.5, transcript.audioDurationSec),
     );
   const resolved = resolveEdlEvents(edl, transcript.words);
-  const cues = buildCaptionCues(resolved.mappedWords, edl.ratio);
+  const cues = buildCaptionCues(resolved.mappedWords, edl.ratio, project.brand.captionWordsPerLine);
   return new Response(formatSrt(cues), {
     status: 200,
     headers: {

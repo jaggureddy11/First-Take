@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CompositionOverlay } from "@/components/composition-overlay";
+import { CapCutTimeline, type TimelineSelection } from "@/components/capcut-timeline";
 import { StudioHeader } from "@/components/studio-header";
 import { ViewportGuard } from "@/components/viewport-guard";
 import {
@@ -58,6 +59,7 @@ export default function EditPage() {
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [edl, setEdl] = useState<Edl | null>(null);
   const [history, setHistory] = useState<Array<{ transcript: Transcript | null; edl: Edl }>>([]);
+  const [timelineSelection, setTimelineSelection] = useState<TimelineSelection>(null);
   const [future, setFuture] = useState<Array<{ transcript: Transcript | null; edl: Edl }>>([]);
 
   const [loading, setLoading] = useState(true);
@@ -668,6 +670,96 @@ export default function EditPage() {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
+
+  const splitAtPlayhead = () => {
+    if (!edl) return;
+    const mapped = mapOutputTimeToSource(outputTime, resolved.spans);
+    if (!mapped) return;
+    const { segment, sourceTimeSec } = mapped;
+    if (sourceTimeSec <= segment.from + 0.2 || sourceTimeSec >= segment.to - 0.2) return;
+    const cutAt = Number(sourceTimeSec.toFixed(2));
+    const idx = edl.segments.findIndex((s) => s.id === segment.id);
+    if (idx < 0) return;
+    const left = { ...segment, to: cutAt };
+    const right = { ...segment, id: `${segment.id}-s-${Date.now()}`, from: cutAt };
+    const nextSegs = [...edl.segments.slice(0, idx), left, right, ...edl.segments.slice(idx + 1)];
+    commitChange(transcript, { ...edl, segments: nextSegs });
+    setTimelineSelection({ kind: "segment", id: right.id });
+  };
+
+  const toggleSegmentEnabled = (segId: string) => {
+    if (!edl) return;
+    const nextSegs = edl.segments.map((s) => (s.id === segId ? { ...s, enabled: !s.enabled } : s));
+    commitChange(transcript, { ...edl, segments: nextSegs });
+  };
+
+  const trimSegment = (segId: string, nextFrom: number, nextTo: number) => {
+    if (!edl) return;
+    const nextSegs = edl.segments.map((s) =>
+      s.id === segId ? { ...s, from: nextFrom, to: nextTo } : s,
+    );
+    commitChange(transcript, { ...edl, segments: nextSegs });
+  };
+
+  const moveSegment = (segId: string, dir: -1 | 1) => {
+    if (!edl) return;
+    const idx = edl.segments.findIndex((s) => s.id === segId);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= edl.segments.length) return;
+    const next = [...edl.segments];
+    const [item] = next.splice(idx, 1);
+    next.splice(target, 0, item!);
+    commitChange(transcript, { ...edl, segments: next });
+  };
+
+  const updateEventSpan = (eventId: string, nextFrom: number, nextTo: number) => {
+    updateEvent(eventId, (cur) =>
+      cur.type !== "zoom" && cur.type !== "reframe" && cur.anchor.kind === "program_span"
+        ? { ...cur, anchor: { kind: "program_span", from: nextFrom, to: nextTo } }
+        : cur,
+    );
+  };
+
+  // CapCut-style keyboard shortcuts (ignored while typing in inputs/textareas/selects)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.code === "Space") {
+        e.preventDefault();
+        togglePlay();
+      } else if ((e.key === "s" || e.key === "S") && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        splitAtPlayhead();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        splitAtPlayhead();
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        if (timelineSelection?.kind === "segment") {
+          e.preventDefault();
+          toggleSegmentEnabled(timelineSelection.id);
+        } else if (timelineSelection?.kind === "event") {
+          e.preventDefault();
+          removeEvent(timelineSelection.id);
+          setTimelineSelection(null);
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const setRatio = (ratio: AspectRatio) => {
     if (!edl || !project) return;
@@ -1282,81 +1374,28 @@ export default function EditPage() {
               </div>
             </details>
 
-            {/* Playback & simple timeline */}
-            <div className="shrink-0 space-y-2 border-t border-[var(--stage-line)] bg-[var(--stage-surface)] px-4 py-2.5">
-              <div className="flex items-center gap-3 text-xs">
-                <button
-                  type="button"
-                  onClick={togglePlay}
-                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-3 py-1 font-medium"
-                >
-                  {playing ? "Pause" : "Play"}
-                </button>
-                <input
-                  type="range"
-                  aria-label="Timeline position"
-                  min={0}
-                  max={Math.max(0.1, totalWithTail)}
-                  step={0.05}
-                  value={Math.min(outputTime, totalWithTail)}
-                  onChange={(e) => seekOutput(Number(e.target.value))}
-                  className="flex-1 accent-[var(--stage-fg)]"
-                />
-                <span className="tabular-nums text-[var(--stage-muted)]">
-                  {outputTime.toFixed(1)}s / {totalWithTail.toFixed(1)}s
-                </span>
-                <div className="flex rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-0.5">
-                  {RATIO_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setRatio(opt.id)}
-                      className={`rounded px-2 py-0.5 ${
-                        edl.ratio === opt.id ? "bg-[var(--stage-fg)] text-[var(--stage-bg)] font-medium" : "text-[var(--stage-muted)]"
-                      }`}
-                    >
-                      {opt.shortLabel}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Segment strip showing active vs cut ranges */}
-                <div className="relative flex h-6 w-full overflow-hidden rounded border border-[var(--stage-line)] bg-[var(--stage-bg)]">
-                {edl.segments.map((seg) => {
-                  const sourceTotal = Math.max(0.1, project.sourceMedia!.durationMs / 1000);
-                  const pct = ((seg.to - seg.from) / sourceTotal) * 100;
-                  return (
-                    <button
-                      key={seg.id}
-                      type="button"
-                      title={
-                        seg.enabled
-                          ? `Active ${seg.from.toFixed(1)}s–${seg.to.toFixed(1)}s`
-                          : `Cut (${seg.reason || "removed"}) — click to restore`
-                      }
-                      onClick={() => {
-                        const nextSegs = edl.segments.map((s) =>
-                          s.id === seg.id ? { ...s, enabled: !s.enabled } : s,
-                        );
-                        commitChange(transcript, { ...edl, segments: nextSegs });
-                      }}
-                      style={{ width: `${Math.max(0.3, pct)}%` }}
-                      className={`h-full border-r border-[var(--stage-bg)] text-[9px] truncate ${
-                        seg.enabled
-                          ? "bg-[var(--stage-fg)]/20 hover:bg-[var(--stage-fg)]/30"
-                          : "bg-[var(--stage-line)]/40 opacity-45 hover:opacity-70"
-                      }`}
-                    />
-                  );
-                })}
-                {resolved.spans.length === 0 && (
-                  <div className="absolute inset-0 flex items-center justify-center text-[11px] text-[var(--stage-fg)]">
-                    All segments cut — restore a word or segment before exporting
-                  </div>
-                )}
-                </div>
-            </div>
+            {/* CapCut-style multitrack timeline */}
+            <CapCutTimeline
+              edl={edl}
+              spans={resolved.spans}
+              cues={cues}
+              resolvedEvents={resolved.resolvedEvents}
+              sourceDurationSec={Math.max(0.5, project.sourceMedia!.durationMs / 1000)}
+              totalDurationSec={resolved.totalDurationSec}
+              outputTime={outputTime}
+              playing={playing}
+              selection={timelineSelection}
+              onSelect={setTimelineSelection}
+              onTogglePlay={togglePlay}
+              onSeekOutput={seekOutput}
+              onSplitAtPlayhead={splitAtPlayhead}
+              onToggleSegment={toggleSegmentEnabled}
+              onTrimSegment={trimSegment}
+              onMoveSegment={moveSegment}
+              onDeleteEvent={removeEvent}
+              onUpdateEventSpan={updateEventSpan}
+              onSetRatio={setRatio}
+            />
           </main>
 
           {/* RIGHT: AI Edit Director & Manual Overlays */}

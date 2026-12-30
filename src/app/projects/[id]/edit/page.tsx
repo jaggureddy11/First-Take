@@ -68,6 +68,7 @@ export default function EditPage() {
   const [dictionary, setDictionary] = useState<Record<string, string>>({});
   const [playbackRate, setPlaybackRate] = useState(1);
   const [transcriptQuery, setTranscriptQuery] = useState("");
+  const [sarvamConfigured, setSarvamConfigured] = useState(false);
   const [future, setFuture] = useState<Array<{ transcript: Transcript | null; edl: Edl }>>([]);
 
   const [loading, setLoading] = useState(true);
@@ -189,6 +190,12 @@ export default function EditPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { dictionary?: Record<string, string> } | null) => {
         if (d?.dictionary) setDictionary(d.dictionary);
+      })
+      .catch(() => {});
+    void fetch("/api/tools")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { sarvam?: { configured?: boolean } } | null) => {
+        if (d?.sarvam?.configured) setSarvamConfigured(true);
       })
       .catch(() => {});
   }, [id]);
@@ -527,7 +534,7 @@ export default function EditPage() {
       );
       if (command) setChatInput("");
     } catch (err) {
-      setAiMessage(err instanceof Error ? err.message : "Could not reach local Ollama model.");
+      setAiMessage(err instanceof Error ? err.message : "Could not reach Sarvam AI.");
     } finally {
       setAiBusy(false);
     }
@@ -1069,15 +1076,28 @@ export default function EditPage() {
                     </option>
                   ))}
                 </select>
-                <select
-                  aria-label="Model quality"
-                  value={tier}
-                  onChange={(e) => setTier(e.target.value as "draft" | "accurate")}
-                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1"
-                >
-                  <option value="draft">Fast draft (base)</option>
-                  <option value="accurate">Accurate (turbo)</option>
-                </select>
+                {sarvamConfigured ? (
+                  <div
+                    title="Cloud speech-to-text powered by Sarvam AI (server-side key)"
+                    className="flex items-center justify-center rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-[11px] font-medium text-[var(--stage-fg)]"
+                  >
+                    Saaras v4
+                  </div>
+                ) : language === "tenglish" || language === "hinglish" ? (
+                  <div className="flex items-center justify-center rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-[11px] text-[var(--stage-muted)]">
+                    {language === "hinglish" ? "Apex (local)" : "Turbo (local)"}
+                  </div>
+                ) : (
+                  <select
+                    aria-label="Model quality"
+                    value={tier}
+                    onChange={(e) => setTier(e.target.value as "draft" | "accurate")}
+                    className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1"
+                  >
+                    <option value="draft">Fast draft (base)</option>
+                    <option value="accurate">Accurate (turbo)</option>
+                  </select>
+                )}
               </div>
 
               {selectedLangMeta && !selectedLangMeta.testedOnRealClips && (
@@ -1218,7 +1238,11 @@ export default function EditPage() {
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-3 text-sm leading-relaxed">
+            <div
+              className={`flex-1 overflow-y-auto p-3 text-sm leading-relaxed transition-opacity ${
+                transcribeJob?.status === "running" ? "pointer-events-none opacity-35" : ""
+              }`}
+            >
               {!transcript && (
                 <p className="text-xs text-[var(--stage-muted)]">
                   Click Generate captions to run local whisper.cpp on this recording. Click any word afterward to edit text or cut it from the video.
@@ -1666,11 +1690,11 @@ export default function EditPage() {
                   <button
                     type="button"
                     disabled={aiBusy || !transcript}
-                    title="Ask local Ollama qwen3:4b to refine hook & keywords (slower on CPU)"
+                    title="Ask Sarvam AI (sarvam-105b-conversations) to refine hook & keywords"
                     onClick={() => void runDirector(undefined, "auto")}
                     className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2.5 py-2 text-[11px] hover:border-[var(--stage-fg)] disabled:opacity-40"
                   >
-                    Ollama
+                    Sarvam AI
                   </button>
                 </div>
 

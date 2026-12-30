@@ -105,7 +105,7 @@ export default function PlanPage() {
       setCtaSuggestion(body.project.plan.ctaSuggestion);
       setProject(body.project);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : "Could not reach local Ollama model.");
+      setAiError(err instanceof Error ? err.message : "Could not reach Sarvam AI.");
     } finally {
       setAiBusy(false);
     }

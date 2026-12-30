@@ -3,7 +3,7 @@ import { z } from "zod";
 import { buildRulesBasedEdlEvents } from "@/lib/ai/rules-director";
 import { buildOutputTimeline, createDefaultEdl } from "@/lib/edl";
 import { EdlIntensitySchema } from "@/lib/schemas/edl";
-import { OllamaPlanner } from "@/lib/server/ollama-planner";
+import { SarvamPlanner } from "@/lib/server/sarvam-planner";
 import {
   readEdl,
   readProject,
@@ -174,9 +174,9 @@ export async function POST(req: Request, ctx: Ctx) {
       });
     }
 
-    // 3. Local Ollama LLM mode (with safe rules fallback when mode === "auto")
+    // 3. Sarvam AI LLM mode (with safe rules fallback when mode === "auto")
     try {
-      const planner = new OllamaPlanner();
+      const planner = new SarvamPlanner();
       const out = await planner.proposeEditPlan({
         transcript,
         currentEdl,
@@ -223,7 +223,7 @@ export async function POST(req: Request, ctx: Ctx) {
         intensity: parsed.data.intensity,
       });
       const manualEvents = currentEdl.events.filter((ev) => ev.source === "manual");
-      const summary = `Ollama unavailable — applied ${ruleEvents.length} instant rule-based edits instead.`;
+      const summary = `Sarvam AI unavailable — applied ${ruleEvents.length} instant rule-based edits instead.`;
       const nextChat = [
         ...currentEdl.chatHistory,
         { id: `msg-a-${Date.now()}`, role: "assistant" as const, text: summary, createdAtIso: new Date().toISOString() },

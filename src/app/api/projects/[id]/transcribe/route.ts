@@ -7,6 +7,7 @@ import {
   readProject,
   saveTranscript,
 } from "@/lib/server/project-store";
+import { SarvamTranscriber } from "@/lib/server/sarvam-transcriber";
 import { WhisperCppTranscriber } from "@/lib/server/whisper-transcriber";
 
 export const runtime = "nodejs";
@@ -37,8 +38,13 @@ export async function POST(req: Request, ctx: Ctx) {
     }
 
     const sourcePath = getProjectSourcePath(id, project.sourceMedia.filename);
-    const job = createJob(id, "transcribe", "Starting local transcription…");
-    const transcriber = new WhisperCppTranscriber();
+    const useSarvam = Boolean(process.env.SARVAM_API_KEY?.trim());
+    const job = createJob(
+      id,
+      "transcribe",
+      useSarvam ? "Starting Sarvam Saaras v4…" : "Starting local transcription…",
+    );
+    const transcriber = useSarvam ? new SarvamTranscriber() : new WhisperCppTranscriber();
 
     void transcriber
       .transcribe({

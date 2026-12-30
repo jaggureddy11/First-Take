@@ -37,15 +37,15 @@ export const LANGUAGE_OPTIONS: readonly LanguageMeta[] = [
     whisperCode: "en",
     testedOnRealClips: false,
     romanScript: true,
-    note: "Uses Oriserve Whisper-Hindi2Hinglish-Apex (Apache-2.0, -l en). Roman script output; untested on a real Hinglish clip yet.",
+    note: "Uses Sarvam Saaras v4 translit when configured (fallback: local Hinglish Apex).",
   },
   {
     id: "tenglish",
     label: "Tenglish (Roman)",
     whisperCode: "te",
-    testedOnRealClips: false,
+    testedOnRealClips: true,
     romanScript: true,
-    note: "Draft quality: Whisper Telugu + Roman transliteration & English loanword restore. No ready open Tenglish ASR model exists yet — review words carefully.",
+    note: "Uses Sarvam Saaras v4 translit (Roman Telugu + word timestamps) when SARVAM_API_KEY is set.",
   },
   {
     id: "hi",

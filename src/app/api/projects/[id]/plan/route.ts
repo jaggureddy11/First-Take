@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { OllamaPlanner } from "@/lib/server/ollama-planner";
+import { SarvamPlanner } from "@/lib/server/sarvam-planner";
 import { readProject, saveProject } from "@/lib/server/project-store";
 
 export const runtime = "nodejs";
@@ -31,7 +31,7 @@ export async function POST(req: Request, ctx: Ctx) {
       return NextResponse.json({ error: "Enter a short topic (at least 3 characters)." }, { status: 400 });
     }
 
-    const planner = new OllamaPlanner();
+    const planner = new SarvamPlanner();
     const out = await planner.generateOutline({
       topic: parsed.data.topic,
       format: project.format,

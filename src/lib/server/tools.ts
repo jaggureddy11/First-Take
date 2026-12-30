@@ -20,6 +20,7 @@ export interface LocalToolsStatus {
   ffmpeg: { available: boolean; version: string | null };
   whisperCli: { available: boolean; path: string | null };
   ollama: { available: boolean; running: boolean; models: string[]; url: string };
+  sarvam: { configured: boolean; sttModel: string; chatModel: string };
   chrome: { available: boolean; path: string | null };
   models: ModelStatus[];
   gpuMetrics: "not measured";
@@ -138,6 +139,11 @@ export async function getLocalToolsStatus(): Promise<LocalToolsStatus> {
       running: ollamaRunning,
       models: ollamaModels,
       url: OLLAMA_URL,
+    },
+    sarvam: {
+      configured: Boolean(process.env.SARVAM_API_KEY?.trim()),
+      sttModel: "saaras:v4",
+      chatModel: process.env.SARVAM_CHAT_MODEL || "sarvam-105b-conversations",
     },
     chrome: { available: Boolean(chromePath), path: chromePath },
     models,

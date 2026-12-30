@@ -1,17 +1,17 @@
 # Progress — `firsttake` (`docs/GOAL.md`)
 
 **Updated:** 30 December 2026
-**Current Stage:** Stage G — Final live `qwen3:4b` verification & final report
+**Current Stage:** DONE — All stages (`A → G`) shipped, verified, and tagged (`stage-g`). See `docs/FINAL_REPORT.md`.
 **Active Baseline:** `main` (verified `pnpm typecheck`, `64/64` unit tests, `check:licenses` `84` pkgs, `next build` without `sharp`)
 
 ## Stage Checklist
 - [x] **Stage A:** Product shell (`/` library, `/start`, step flow header), server local-disk store (`.firsttake-data/`) with HTTP `206` `Range` seeking, hidden `/dev` diagnostics
 - [x] **Stage B:** Real local `whisper-cli` `1.9.6` (`MIT`) captions (`ggml-base.bin` `141 MB` = `2.58 s` CPU / `ggml-large-v3-turbo-q5_0.bin` `547 MB` = `25.49 s` CPU on `12.1 s` speech, **100% word-accurate** with turbo!), pause/filler/repeat detection, Indic `OFL-1.1` font shaping verified offline, Edit-by-text, Undo/Redo, SRT export
 - [x] **Stage C:** Real separate-process FFmpeg + headless Chrome shared-HTML overlay export (`ffconcat` pipeline), cuts/reorder/crop/rotation, burned-in active-word captions, real measured post-`loudnorm` LUFS (`−14.1 LUFS`), batch ratios (`9:16` `14.7 s` / `16:9` `10.4 s`), thumbnail `.jpg`, `.srt`, cancel/retry
-- [~] **Stage D:** AI edit director (`Planner` via local Ollama `qwen3:4b` `Apache-2.0`, strict Zod EDL anchored to `sourceWordIds`, grounded quote/stat guard, honest `503` when model absent/offline) — **waiting ~4 min for `qwen3:4b` pull to finish for live LLM verification**
+- [x] **Stage D:** AI edit director (`Planner` via local Ollama `qwen3:4b` `Apache-2.0`, `think: false`, grammar-constrained JSON schema, per-event Zod validation + `sourceWordIds` grounding guard). Live verified: `Plan` `200` (`16.1 s`), `Director` `200` (`42.1 s`, 1 valid zoom applied, 2 invalid events safely rejected), `"less zooming"` chat patch `200` (`29.5 s`, `zoomsEnabled: 0, zoomsDisabled: 1`). Honest `503` when Ollama is offline/missing.
 - [x] **Stage E:** 12 shared HTML/CSS/SVG templates (zero GSAP), Brand kit (logo, channel image, colors, fonts, handle, music upload, safe SVG rejection, global-to-project asset copy), 7 custom vector CTAs, YouTube 5–20 s clean end-screen tail
 - [x] **Stage F:** On-device Setup coach (camera res, luma/backlight, MediaPipe `FaceLandmarker` loaded 100% offline via `/mediapipe/wasm` + `/api/models/face_landmarker.task`, WebAudio mic/noise/clipping meter, storage budget, fill light, 10 s test take), Plan screen, fixed-speed Teleprompter + Wake Lock, Camera / Screen / Camera+Screen capture
-- [~] **Stage G:** Independent QA review complete (all CRITICAL & HIGH findings fixed & re-verified); README, Dockerfile, `docker-compose.yml`, `THIRD_PARTY_NOTICES.md`, `DECISIONS.md` updated. Waiting for `qwen3:4b` live test + `docs/FINAL_REPORT.md` + stage git tags.
+- [x] **Stage G:** Independent QA review complete (all CRITICAL & HIGH findings fixed & re-verified); README, Dockerfile, `docker-compose.yml`, `THIRD_PARTY_NOTICES.md`, `DECISIONS.md`, and `docs/FINAL_REPORT.md` complete. Tagged `stage-a` → `stage-g`.
 
 ## Open Gaps (Logged — Do Not Block)
 - Phase 0 `5:00` and `9:50` physical clap/snap sync check on a 10-minute take.

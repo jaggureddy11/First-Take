@@ -17,12 +17,12 @@ const OutlineResponseSchema = z.object({
 });
 
 const AiEditProposalSchema = z.object({
-  summary: z.string().min(1).max(300),
+  summary: z.string().min(1).max(600),
   removePauseIds: z.array(z.string()).default([]),
   removeFillerWordIds: z.array(z.string()).default([]),
   hookWordRangeStartId: z.string().nullable().default(null),
   hookWordRangeEndId: z.string().nullable().default(null),
-  events: z.array(EdlEventSchema).default([]),
+  events: z.array(z.unknown()).default([]),
   disableEventTypes: z.array(z.string()).default([]),
   enableEventTypes: z.array(z.string()).default([]),
 });
@@ -31,28 +31,45 @@ async function callOllamaJson(
   systemPrompt: string,
   userPrompt: string,
   signal?: AbortSignal,
+  formatSchema: "json" | Record<string, unknown> = "json",
 ): Promise<{ raw: unknown; modelId: string; elapsedMs: number }> {
   const start = Date.now();
-  const res = await fetch(`${OLLAMA_URL}/api/chat`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal,
-    body: JSON.stringify({
-      model: OLLAMA_DEFAULT_MODEL,
-      stream: false,
-      format: "json",
-      options: { temperature: 0.2 },
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-    }),
-  }).catch((err: unknown) => {
-    const msg = err instanceof Error ? err.message : String(err);
+  const timeoutCtrl = new AbortController();
+  const timer = setTimeout(() => timeoutCtrl.abort(), 120_000);
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, timeoutCtrl.signal])
+    : timeoutCtrl.signal;
+
+  let res: Response;
+  try {
+    res = await fetch(`${OLLAMA_URL}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: combinedSignal,
+      body: JSON.stringify({
+        model: OLLAMA_DEFAULT_MODEL,
+        think: false,
+        stream: false,
+        format: formatSchema,
+        options: { temperature: 0, num_predict: 750 },
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+  } catch (err: unknown) {
+    const msg = timeoutCtrl.signal.aborted
+      ? "timed out after 120s"
+      : err instanceof Error
+        ? err.message
+        : String(err);
     throw new Error(
       `Local Ollama model is not reachable at ${OLLAMA_URL} (${msg}). Start Ollama with "${OLLAMA_DEFAULT_MODEL}" or continue editing manually.`,
     );
-  });
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -124,7 +141,7 @@ export class OllamaPlanner implements Planner {
       "You are a concise video script coach.",
       "Respond strictly with JSON matching: {\"outline\": string[], \"hooks\": string[], \"ctaSuggestion\": string}.",
       "Give 3-5 short outline bullets, exactly 3 hook options, and 1 plain call-to-action suggestion.",
-      "No hype, no virality scores, no invented facts, no emojis.",
+      "No hype, no virality scores, no invented percentages, statistics, or studies, no emojis.",
     ].join(" ");
 
     const user = [
@@ -167,31 +184,88 @@ export class OllamaPlanner implements Planner {
     const sys = [
       "You are a restrained video editor proposing a schema-validated JSON edit list (never code).",
       "NEVER invent words, facts, quotes, or statistics not present in the transcript.",
-      "Every speech-related event MUST use anchor: {\"kind\":\"words\",\"sourceWordIds\":[...] } referencing REAL IDs from the transcript.",
+      "Every event MUST use anchor: {\"kind\":\"words\",\"sourceWordIds\":[...] } referencing REAL IDs from the transcript.",
+      "For chat commands like 'less zooming', put 'zoom' inside disableEventTypes and keep events empty.",
       "No virality scores or reach promises. Fewer edits is better.",
-      "Allowed event types: zoom (scale 1.06-1.25), reframe, graphic (title, lower_third, keyword, numbered_list, step, comparison, quote, stat, chapter, progress_bar, screen_callout, end_card), cta (like, share, subscribe, bell, follow, comment, custom), sound_effect (pop, whoosh, chime, click).",
-      "Return ONLY JSON matching: {\"summary\":string,\"removePauseIds\":string[],\"removeFillerWordIds\":string[],\"hookWordRangeStartId\":string|null,\"hookWordRangeEndId\":string|null,\"events\":[...],\"disableEventTypes\":string[],\"enableEventTypes\":string[]}.",
+      "Example event shapes:",
+      "{\"id\":\"e1\",\"type\":\"zoom\",\"anchor\":{\"kind\":\"words\",\"sourceWordIds\":[\"w3\"]},\"scale\":1.12,\"reason\":\"emphasis\",\"enabled\":true}",
+      "{\"id\":\"e2\",\"type\":\"graphic\",\"template\":\"keyword\",\"anchor\":{\"kind\":\"words\",\"sourceWordIds\":[\"w3\",\"w4\"]},\"props\":{\"text\":\"3 mistakes\"},\"reason\":\"key point\",\"enabled\":true}",
+      "{\"id\":\"e3\",\"type\":\"cta\",\"ctaKind\":\"subscribe\",\"anchor\":{\"kind\":\"words\",\"sourceWordIds\":[\"w21\"]},\"positionX\":0.5,\"positionY\":0.62,\"reason\":\"call to action\",\"enabled\":true}",
     ].join(" ");
 
     const user = [
       `Format: ${input.format}, Ratio: ${input.currentEdl.ratio}, Intensity: ${input.intensity}`,
-      input.command ? `Creator command: ${input.command}` : "Generate an initial edit proposal.",
+      input.command ? `Creator command: ${input.command}` : "Generate an initial edit proposal (2-3 restrained events max).",
       `Pauses: ${compactPauses || "none"}`,
       `Detected filler word IDs: ${fillerIds.join(", ") || "none"}`,
       `Existing event types: ${input.currentEdl.events.map((e) => `${e.id}:${e.type}(enabled=${e.enabled})`).join(", ") || "none"}`,
       `Transcript words (id:text@start-end):\n${compactWords || "(empty transcript)"}`,
     ].join("\n\n");
 
-    const { raw, modelId, elapsedMs } = await callOllamaJson(sys, user, input.signal);
+    const directorJsonSchema: Record<string, unknown> = {
+      type: "object",
+      required: ["summary", "removePauseIds", "removeFillerWordIds", "events", "disableEventTypes", "enableEventTypes"],
+      properties: {
+        summary: { type: "string" },
+        removePauseIds: { type: "array", items: { type: "string" } },
+        removeFillerWordIds: { type: "array", items: { type: "string" } },
+        hookWordRangeStartId: { type: ["string", "null"] },
+        hookWordRangeEndId: { type: ["string", "null"] },
+        disableEventTypes: { type: "array", items: { type: "string" } },
+        enableEventTypes: { type: "array", items: { type: "string" } },
+        events: {
+          type: "array",
+          maxItems: 4,
+          items: {
+            type: "object",
+            required: ["id", "type", "anchor", "reason", "enabled"],
+            properties: {
+              id: { type: "string" },
+              type: { type: "string", enum: ["zoom", "graphic", "cta", "sound_effect"] },
+              reason: { type: "string" },
+              enabled: { type: "boolean" },
+              scale: { type: "number" },
+              template: { type: "string", enum: ["title", "lower_third", "keyword", "numbered_list", "step", "comparison", "quote", "stat", "chapter", "progress_bar", "screen_callout", "end_card"] },
+              props: { type: "object", properties: { text: { type: "string" }, title: { type: "string" }, value: { type: "string" } } },
+              ctaKind: { type: "string", enum: ["like", "share", "subscribe", "bell", "follow", "comment", "custom"] },
+              positionX: { type: "number" },
+              positionY: { type: "number" },
+              sound: { type: "string", enum: ["pop", "whoosh", "chime", "click"] },
+              anchor: {
+                type: "object",
+                required: ["kind", "sourceWordIds"],
+                properties: {
+                  kind: { type: "string", enum: ["words"] },
+                  sourceWordIds: { type: "array", items: { type: "string" } },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const { raw, modelId, elapsedMs } = await callOllamaJson(sys, user, input.signal, directorJsonSchema);
     const parsed = AiEditProposalSchema.safeParse(raw);
     if (!parsed.success) {
       throw new Error("Local model returned an invalid edit list schema; no changes were applied.");
     }
 
     const proposal = parsed.data;
-    const anchorCheck = filterValidWordAnchors(proposal.events, validWordIds);
+    const schemaValidEvents: EdlEvent[] = [];
+    const schemaRejectedReasons: string[] = [];
+    for (let i = 0; i < proposal.events.length; i++) {
+      const evCheck = EdlEventSchema.safeParse(proposal.events[i]);
+      if (evCheck.success) {
+        schemaValidEvents.push(evCheck.data);
+      } else {
+        schemaRejectedReasons.push(`Rejected event #${i + 1}: invalid schema`);
+      }
+    }
+    const anchorCheck = filterValidWordAnchors(schemaValidEvents, validWordIds);
     const groundedCheck = filterGroundedEvents(anchorCheck.accepted, wordMap);
     const rejectedReasons = [
+      ...schemaRejectedReasons,
       ...anchorCheck.rejectedReasons,
       ...groundedCheck.rejectedReasons,
     ];

@@ -213,7 +213,7 @@ export function getCompositionStyles(): string {
     text-decoration: underline;
     text-decoration-color: var(--ft-accent);
     text-decoration-thickness: 0.14em;
-    text-underline-offset: 0.1em;
+    text-underline-offset: 0.18em;
   }
   .ft-cap-tiktok_box {
     background: #ffffff;

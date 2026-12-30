@@ -62,6 +62,8 @@ export default function EditPage() {
   const [edl, setEdl] = useState<Edl | null>(null);
   const [history, setHistory] = useState<Array<{ transcript: Transcript | null; edl: Edl }>>([]);
   const [timelineSelection, setTimelineSelection] = useState<TimelineSelection>(null);
+  const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
+  const [dictionary, setDictionary] = useState<Record<string, string>>({});
   const [future, setFuture] = useState<Array<{ transcript: Transcript | null; edl: Edl }>>([]);
 
   const [loading, setLoading] = useState(true);
@@ -171,6 +173,21 @@ export default function EditPage() {
     },
     [flushSave],
   );
+
+  useEffect(() => {
+    void fetch(`/api/projects/${id}/waveform`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { peaks?: number[] } | null) => {
+        if (d?.peaks && Array.isArray(d.peaks)) setWaveformPeaks(d.peaks);
+      })
+      .catch(() => {});
+    void fetch("/api/dictionary")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { dictionary?: Record<string, string> } | null) => {
+        if (d?.dictionary) setDictionary(d.dictionary);
+      })
+      .catch(() => {});
+  }, [id]);
 
   useEffect(() => {
     return () => {
@@ -562,12 +579,21 @@ export default function EditPage() {
   const saveWordToDictionary = async (fromText: string, toText: string) => {
     const from = fromText.trim();
     const to = toText.trim();
-    if (!from || !to || from.toLowerCase() === to.toLowerCase()) return;
-    await fetch("/api/dictionary", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to }),
-    }).catch(() => {});
+    if (!from) return;
+    if (to && from.toLowerCase() === to.toLowerCase()) return;
+    try {
+      const res = await fetch("/api/dictionary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { dictionary?: Record<string, string> };
+        if (data.dictionary) setDictionary(data.dictionary);
+      }
+    } catch {
+      // Ignore network error
+    }
   };
 
   const replaceAllMatching = (fromText: string, toText: string) => {
@@ -990,6 +1016,33 @@ export default function EditPage() {
                 placeholder="Custom words (comma separated)"
                 className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-xs"
               />
+
+              <details className="text-[11px] text-[var(--stage-muted)]">
+                <summary className="cursor-pointer select-none hover:text-[var(--stage-fg)]">
+                  Saved replacements ({Object.keys(dictionary).length})
+                </summary>
+                <div className="mt-1.5 max-h-28 space-y-1 overflow-y-auto rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-1.5">
+                  {Object.keys(dictionary).length === 0 ? (
+                    <p className="text-[10px]">Double-click any word and Save to remember fixes here.</p>
+                  ) : (
+                    Object.entries(dictionary).map(([k, v]) => (
+                      <div key={k} className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="truncate">
+                          <span className="text-[var(--stage-muted)]">{k}</span> →{" "}
+                          <span className="text-[var(--stage-fg)]">{v}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void saveWordToDictionary(k, "")}
+                          className="shrink-0 underline hover:text-[var(--stage-fg)]"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </details>
 
               <div className="flex items-center gap-2">
                 <button
@@ -1442,6 +1495,7 @@ export default function EditPage() {
               spans={resolved.spans}
               cues={cues}
               resolvedEvents={resolved.resolvedEvents}
+              waveformPeaks={waveformPeaks}
               sourceDurationSec={Math.max(0.5, project.sourceMedia!.durationMs / 1000)}
               totalDurationSec={resolved.totalDurationSec}
               outputTime={outputTime}

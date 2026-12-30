@@ -16,6 +16,7 @@ export interface CapCutTimelineProps {
   spans: readonly OutputSegmentSpan[];
   cues: readonly CaptionCue[];
   resolvedEvents: readonly ResolvedEvent[];
+  waveformPeaks?: readonly number[];
   sourceDurationSec: number;
   totalDurationSec: number;
   outputTime: number;
@@ -59,6 +60,7 @@ export function CapCutTimeline({
   spans,
   cues,
   resolvedEvents,
+  waveformPeaks,
   sourceDurationSec,
   totalDurationSec,
   outputTime,
@@ -508,18 +510,41 @@ export function CapCutTimeline({
                         : "border-[var(--stage-muted)]/55 bg-[var(--stage-surface)] text-[var(--stage-fg)] hover:border-[var(--stage-fg)]/70"
                     }`}
                   >
+                    {/* Real FFmpeg audio waveform sliced to this segment's exact source range */}
+                    {waveformPeaks && waveformPeaks.length > 0 && sourceDurationSec > 0 && (() => {
+                      const sIdx = Math.max(0, Math.floor((segment.from / sourceDurationSec) * waveformPeaks.length));
+                      const eIdx = Math.min(waveformPeaks.length, Math.max(sIdx + 1, Math.ceil((segment.to / sourceDurationSec) * waveformPeaks.length)));
+                      const slice = waveformPeaks.slice(sIdx, eIdx);
+                      const maxBars = Math.min(slice.length, Math.max(8, Math.floor(width / 3)));
+                      const step = slice.length / maxBars;
+                      return (
+                        <svg
+                          aria-hidden="true"
+                          viewBox={`0 0 ${maxBars} 24`}
+                          preserveAspectRatio="none"
+                          className="pointer-events-none absolute inset-0 h-full w-full opacity-35"
+                        >
+                          {Array.from({ length: maxBars }).map((_, bi) => {
+                            const peak = slice[Math.min(slice.length - 1, Math.floor(bi * step))] ?? 0;
+                            const h = Math.max(1, peak * 22);
+                            const y = (24 - h) / 2;
+                            return <rect key={bi} x={bi + 0.15} y={y} width={0.65} height={h} fill="currentColor" />;
+                          })}
+                        </svg>
+                      );
+                    })()}
                     <div
                       onPointerDown={(e) => startSegmentTrim(segment, "left", e)}
                       title="Drag to trim start"
-                      className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize bg-[var(--stage-fg)]/15 hover:bg-[var(--stage-fg)]/45"
+                      className="absolute left-0 top-0 bottom-0 z-10 w-2 cursor-ew-resize bg-[var(--stage-fg)]/15 hover:bg-[var(--stage-fg)]/45"
                     />
-                    <span className="truncate pl-1 tabular-nums">
+                    <span className="relative z-10 truncate pl-1 tabular-nums drop-shadow">
                       {segment.from.toFixed(1)}s–{segment.to.toFixed(1)}s
                     </span>
                     <div
                       onPointerDown={(e) => startSegmentTrim(segment, "right", e)}
                       title="Drag to trim end"
-                      className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize bg-[var(--stage-fg)]/15 hover:bg-[var(--stage-fg)]/45"
+                      className="absolute right-0 top-0 bottom-0 z-10 w-2 cursor-ew-resize bg-[var(--stage-fg)]/15 hover:bg-[var(--stage-fg)]/45"
                     />
                   </div>
                 );

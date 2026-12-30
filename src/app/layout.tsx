@@ -3,8 +3,9 @@ import { APP_CONFIG } from "@/lib/config/app";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: `${APP_CONFIG.name} — Capture Spike (Phase 0)`,
-  description: "Local-first recording, drift, and crash-recovery spike.",
+  title: `${APP_CONFIG.name} — Local Video Studio`,
+  description:
+    "Open-source desktop studio to plan, coach, record, caption, edit, brand, and export Reels and YouTube videos locally.",
 };
 
 export default function RootLayout({

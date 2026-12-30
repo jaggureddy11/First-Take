@@ -64,6 +64,8 @@ export default function EditPage() {
   const [timelineSelection, setTimelineSelection] = useState<TimelineSelection>(null);
   const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
   const [dictionary, setDictionary] = useState<Record<string, string>>({});
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [transcriptQuery, setTranscriptQuery] = useState("");
   const [future, setFuture] = useState<Array<{ transcript: Transcript | null; edl: Edl }>>([]);
 
   const [loading, setLoading] = useState(true);
@@ -317,12 +319,17 @@ export default function EditPage() {
       v.pause();
       setPlaying(false);
     } else {
+      v.playbackRate = playbackRate;
       if (outputTime >= resolved.totalDurationSec - 0.1) seekOutput(0);
       else seekOutput(outputTime);
       void v.play().catch(() => {});
       setPlaying(true);
     }
   };
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = playbackRate;
+  }, [playbackRate]);
 
   const runTranscribe = async () => {
     setError(null);
@@ -783,6 +790,31 @@ export default function EditPage() {
     else commitChange(transcript, nextEdl);
   };
 
+  const duplicateEvent = (eventId: string) => {
+    if (!edl) return;
+    const orig = edl.events.find((ev) => ev.id === eventId);
+    if (!orig) return;
+    const cloned: EdlEvent =
+      orig.type !== "zoom" && orig.type !== "reframe" && orig.anchor.kind === "program_span"
+        ? {
+            ...orig,
+            id: `${orig.id}-copy-${Date.now()}`,
+            anchor: {
+              kind: "program_span",
+              from: Number(Math.min(Math.max(0, totalWithTail - 0.5), orig.anchor.to + 0.2).toFixed(2)),
+              to: Number(Math.min(totalWithTail, orig.anchor.to + 0.2 + Math.max(0.5, orig.anchor.to - orig.anchor.from)).toFixed(2)),
+            },
+            source: "manual",
+          }
+        : {
+            ...orig,
+            id: `${orig.id}-copy-${Date.now()}`,
+            source: "manual",
+          };
+    commitChange(transcript, { ...edl, events: [...edl.events, cloned] });
+    setTimelineSelection({ kind: "event", id: cloned.id });
+  };
+
   // CapCut-style keyboard shortcuts (ignored while typing in inputs/textareas/selects)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -796,9 +828,27 @@ export default function EditPage() {
       ) {
         return;
       }
-      if (e.code === "Space") {
+      if (e.code === "Space" || e.key === "k" || e.key === "K") {
         e.preventDefault();
         togglePlay();
+      } else if (e.key === "j" || e.key === "J") {
+        e.preventDefault();
+        seekOutput(outputTime - 1);
+      } else if (e.key === "l" || e.key === "L") {
+        e.preventDefault();
+        seekOutput(outputTime + 1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        seekOutput(outputTime - (e.shiftKey ? 1 : 0.1));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        seekOutput(outputTime + (e.shiftKey ? 1 : 0.1));
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        seekOutput(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        seekOutput(totalWithTail);
       } else if ((e.key === "s" || e.key === "S") && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         splitAtPlayhead();
@@ -1177,9 +1227,18 @@ export default function EditPage() {
               {transcript && (
                 <>
                   {transcript.words.length > 0 && (
-                    <p className="mb-2 text-[11px] text-[var(--stage-muted)]">
-                      Click a word to cut or restore. Double-click to edit text. Dashed = filler.
-                    </p>
+                    <div className="mb-2 space-y-1.5">
+                      <input
+                        type="search"
+                        value={transcriptQuery}
+                        onChange={(e) => setTranscriptQuery(e.target.value)}
+                        placeholder="Search words…"
+                        className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-[11px]"
+                      />
+                      <p className="text-[11px] text-[var(--stage-muted)]">
+                        Click a word to cut or restore. Double-click to edit. Dashed = filler.
+                      </p>
+                    </div>
                   )}
                   <div className="flex flex-wrap gap-x-1 gap-y-1.5">
                   {transcript.words.map((w) => {
@@ -1243,12 +1302,21 @@ export default function EditPage() {
                       outputTime >= mappedTiming!.outStartSec &&
                       outputTime <= mappedTiming!.outEndSec &&
                       !w.deleted;
+                    const isMatch =
+                      transcriptQuery.trim().length > 0 &&
+                      w.text.toLowerCase().includes(transcriptQuery.trim().toLowerCase());
                     return (
                       <button
                         key={w.id}
                         type="button"
                         title={`${w.startSec.toFixed(2)}s — Click to cut/restore, double-click to edit text`}
-                        onClick={() => toggleWordDeleted(w.id)}
+                        onClick={(e) => {
+                          if (isMatch && mappedTiming && !w.deleted && !e.altKey) {
+                            seekOutput(mappedTiming.outStartSec);
+                            return;
+                          }
+                          toggleWordDeleted(w.id);
+                        }}
                         onDoubleClick={() => {
                           setEditingWordId(w.id);
                           setEditingWordText(w.text);
@@ -1258,9 +1326,11 @@ export default function EditPage() {
                             ? "line-through text-[var(--stage-muted)]/55 bg-transparent"
                             : isActive
                               ? "bg-[var(--stage-fg)] text-[var(--stage-bg)] font-medium"
-                              : w.kind === "filler"
-                                ? "border-b border-dashed border-[var(--stage-muted)] text-[var(--stage-fg)]"
-                                : "hover:bg-[var(--stage-bg)]"
+                              : isMatch
+                                ? "bg-[var(--stage-fg)]/25 ring-1 ring-[var(--stage-fg)] text-[var(--stage-fg)]"
+                                : w.kind === "filler"
+                                  ? "border-b border-dashed border-[var(--stage-muted)] text-[var(--stage-fg)]"
+                                  : "hover:bg-[var(--stage-bg)]"
                         }`}
                       >
                         {w.text}
@@ -1500,6 +1570,8 @@ export default function EditPage() {
               totalDurationSec={resolved.totalDurationSec}
               outputTime={outputTime}
               playing={playing}
+              playbackRate={playbackRate}
+              onChangePlaybackRate={setPlaybackRate}
               selection={timelineSelection}
               onSelect={setTimelineSelection}
               onTogglePlay={togglePlay}
@@ -1509,6 +1581,7 @@ export default function EditPage() {
               onTrimSegment={trimSegment}
               onMoveSegment={moveSegment}
               onDeleteEvent={removeEvent}
+              onDuplicateEvent={duplicateEvent}
               onUpdateEventSpan={updateEventSpan}
               onDragStart={beginDrag}
               onDragEnd={endDrag}

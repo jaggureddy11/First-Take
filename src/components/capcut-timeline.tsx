@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CTA_LABELS, TEMPLATE_LABELS } from "@/lib/composition/templates";
 import type { CaptionCue, OutputSegmentSpan, ResolvedEvent } from "@/lib/edl";
 import { RATIO_OPTIONS, type AspectRatio } from "@/lib/framing";
@@ -21,6 +21,8 @@ export interface CapCutTimelineProps {
   totalDurationSec: number;
   outputTime: number;
   playing: boolean;
+  playbackRate: number;
+  onChangePlaybackRate: (rate: number) => void;
   selection: TimelineSelection;
   onSelect: (sel: TimelineSelection) => void;
   onTogglePlay: () => void;
@@ -30,6 +32,7 @@ export interface CapCutTimelineProps {
   onTrimSegment: (segId: string, nextFrom: number, nextTo: number, live?: boolean) => void;
   onMoveSegment: (segId: string, dir: -1 | 1) => void;
   onDeleteEvent: (eventId: string) => void;
+  onDuplicateEvent?: (eventId: string) => void;
   onUpdateEventSpan: (eventId: string, nextFrom: number, nextTo: number, live?: boolean) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
@@ -65,6 +68,8 @@ export function CapCutTimeline({
   totalDurationSec,
   outputTime,
   playing,
+  playbackRate,
+  onChangePlaybackRate,
   selection,
   onSelect,
   onTogglePlay,
@@ -74,13 +79,51 @@ export function CapCutTimeline({
   onTrimSegment,
   onMoveSegment,
   onDeleteEvent,
+  onDuplicateEvent,
   onUpdateEventSpan,
   onDragStart,
   onDragEnd,
   onSetRatio,
 }: CapCutTimelineProps) {
   const [pxPerSec, setPxPerSec] = useState(44);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Auto-follow the playhead while playing zoomed-in timelines.
+  useEffect(() => {
+    if (!playing || !scrollRef.current) return;
+    const el = scrollRef.current;
+    const x = outputTime * pxPerSec;
+    if (x < el.scrollLeft + 40 || x > el.scrollLeft + el.clientWidth - 80) {
+      el.scrollLeft = Math.max(0, x - el.clientWidth * 0.25);
+    }
+  }, [outputTime, playing, pxPerSec]);
+
+  // Snap targets: playhead + every caption cue boundary + 0.
+  const snapPoints = useMemo(() => {
+    const pts = new Set<number>([0, Number(outputTime.toFixed(2))]);
+    for (const c of cues) {
+      pts.add(Number(c.outStartSec.toFixed(2)));
+      pts.add(Number(c.outEndSec.toFixed(2)));
+    }
+    return Array.from(pts);
+  }, [cues, outputTime]);
+
+  const snapTime = (raw: number): { val: number; snapped: number | null } => {
+    if (!snapEnabled) return { val: raw, snapped: null };
+    const thresholdSec = Math.min(0.28, Math.max(0.08, 10 / pxPerSec));
+    let best: number | null = null;
+    let bestDist = thresholdSec;
+    for (const p of snapPoints) {
+      const d = Math.abs(p - raw);
+      if (d < bestDist) {
+        bestDist = d;
+        best = p;
+      }
+    }
+    return best !== null ? { val: best, snapped: best } : { val: raw, snapped: null };
+  };
 
   // Build visual output layout for video segments:
   // Active segments occupy their true output duration; cut segments stay clickable as narrow collapsed stubs so users can restore them!
@@ -153,19 +196,29 @@ export function CapCutTimeline({
     const onMove = (me: PointerEvent) => {
       const dt = (me.clientX - startX) / pxPerSec;
       if (mode === "move") {
-        const nextFrom = Math.max(0, Math.min(Math.max(0, timelineDuration - origDur), origFrom + dt));
+        const rawFrom = Math.max(0, Math.min(Math.max(0, timelineDuration - origDur), origFrom + dt));
+        const s = snapTime(rawFrom);
+        const nextFrom = Math.max(0, Math.min(Math.max(0, timelineDuration - origDur), s.val));
+        setSnapGuideSec(s.snapped);
         onUpdateEventSpan(ev.id, Number(nextFrom.toFixed(2)), Number((nextFrom + origDur).toFixed(2)), true);
       } else if (mode === "left") {
-        const nextFrom = Math.max(0, Math.min(origTo - 0.5, origFrom + dt));
+        const rawFrom = Math.max(0, Math.min(origTo - 0.5, origFrom + dt));
+        const s = snapTime(rawFrom);
+        const nextFrom = Math.max(0, Math.min(origTo - 0.5, s.val));
+        setSnapGuideSec(s.snapped);
         onUpdateEventSpan(ev.id, Number(nextFrom.toFixed(2)), origTo, true);
       } else {
-        const nextTo = Math.max(origFrom + 0.5, Math.min(timelineDuration, origTo + dt));
+        const rawTo = Math.max(origFrom + 0.5, Math.min(timelineDuration, origTo + dt));
+        const s = snapTime(rawTo);
+        const nextTo = Math.max(origFrom + 0.5, Math.min(timelineDuration, s.val));
+        setSnapGuideSec(s.snapped);
         onUpdateEventSpan(ev.id, origFrom, Number(nextTo.toFixed(2)), true);
       }
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      setSnapGuideSec(null);
       onDragEnd?.();
     };
     window.addEventListener("pointermove", onMove);
@@ -252,6 +305,9 @@ export function CapCutTimeline({
 
           {selectedSegment && (
             <>
+              <span className="px-1 text-[10px] tabular-nums text-[var(--stage-muted)]">
+                {(selectedSegment.to - selectedSegment.from).toFixed(1)}s
+              </span>
               <button
                 type="button"
                 onClick={() => onToggleSegment(selectedSegment.id)}
@@ -280,21 +336,61 @@ export function CapCutTimeline({
           )}
 
           {selectedEvent && (
-            <button
-              type="button"
-              onClick={() => {
-                onDeleteEvent(selectedEvent.id);
-                onSelect(null);
-              }}
-              title="Delete selected overlay (Delete)"
-              className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 hover:border-[var(--stage-fg)]"
-            >
-              Delete {selectedEvent.type}
-            </button>
+            <>
+              {onDuplicateEvent && (
+                <button
+                  type="button"
+                  onClick={() => onDuplicateEvent(selectedEvent.id)}
+                  title="Duplicate selected overlay"
+                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 hover:border-[var(--stage-fg)]"
+                >
+                  Duplicate
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteEvent(selectedEvent.id);
+                  onSelect(null);
+                }}
+                title="Delete selected overlay (Delete)"
+                className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 hover:border-[var(--stage-fg)]"
+              >
+                Delete {selectedEvent.type}
+              </button>
+            </>
           )}
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Playback speed */}
+          <select
+            aria-label="Playback speed"
+            value={playbackRate}
+            onChange={(e) => onChangePlaybackRate(Number(e.target.value))}
+            title="Preview playback speed"
+            className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-1.5 py-0.5 text-[11px] tabular-nums"
+          >
+            {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
+              <option key={r} value={r}>
+                {r}×
+              </option>
+            ))}
+          </select>
+
+          {/* Magnetic snap toggle */}
+          <button
+            type="button"
+            onClick={() => setSnapEnabled((s) => !s)}
+            title="Toggle magnetic snap to playhead and captions"
+            className={`rounded border px-1.5 py-0.5 text-[10px] ${
+              snapEnabled
+                ? "border-[var(--stage-fg)] bg-[var(--stage-fg)] font-medium text-[var(--stage-bg)]"
+                : "border-[var(--stage-line)] bg-[var(--stage-bg)] text-[var(--stage-muted)]"
+            }`}
+          >
+            Snap
+          </button>
           {/* Timeline zoom */}
           <div className="flex items-center gap-1 text-[11px] text-[var(--stage-muted)]">
             <button
@@ -538,7 +634,7 @@ export function CapCutTimeline({
                       title="Drag to trim start"
                       className="absolute left-0 top-0 bottom-0 z-10 w-2 cursor-ew-resize bg-[var(--stage-fg)]/15 hover:bg-[var(--stage-fg)]/45"
                     />
-                    <span className="relative z-10 truncate pl-1 tabular-nums drop-shadow">
+                    <span className="relative z-10 truncate rounded bg-[var(--stage-bg)]/85 px-1.5 py-0.5 text-[10px] font-medium tabular-nums">
                       {segment.from.toFixed(1)}s–{segment.to.toFixed(1)}s
                     </span>
                     <div
@@ -578,6 +674,14 @@ export function CapCutTimeline({
                 );
               })}
             </div>
+
+            {/* Magnetic snap guide line */}
+            {snapGuideSec !== null && (
+              <div
+                style={{ left: `${snapGuideSec * pxPerSec}px` }}
+                className="pointer-events-none absolute top-0 bottom-0 z-20 w-px border-l border-dashed border-white/70"
+              />
+            )}
 
             {/* Full-height playhead needle */}
             <div

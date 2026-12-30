@@ -75,7 +75,7 @@ export default function EditPage() {
   const [rightTab, setRightTab] = useState<"ai" | "overlays">("ai");
 
   // Captioning controls
-  const [language, setLanguage] = useState<CaptionLanguage>("en");
+  const [language, setLanguage] = useState<CaptionLanguage>("auto");
   const [customWordsRaw, setCustomWordsRaw] = useState("");
   const [transcribeJob, setTranscribeJob] = useState<JobStatus | null>(null);
   const [editingWordId, setEditingWordId] = useState<string | null>(null);

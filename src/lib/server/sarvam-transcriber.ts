@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { applyCustomDictionary } from "@/lib/captions/telugu-to-roman";
+import { planSilenceAwareChunks } from "@/lib/captions/audio-chunker";
+import { applyCustomDictionary, transliterateWordToRoman } from "@/lib/captions/telugu-to-roman";
 import { applyTranscriptHeuristics, mergePauses, roundSec } from "@/lib/edl";
 import type { TranscribeOptions, Transcriber } from "@/lib/providers/transcriber";
 import type {
@@ -15,8 +16,6 @@ import { readCustomDictionary } from "@/lib/server/whisper-transcriber";
 
 const SARVAM_STT_URL = "https://api.sarvam.ai/speech-to-text";
 const SARVAM_MODEL = "saaras:v4";
-/** Sync REST endpoint limit is 30 s; use 25 s chunks for safe margin. */
-const CHUNK_SEC = 25;
 
 interface SarvamWord {
   text?: string;
@@ -64,27 +63,30 @@ function runFfmpeg(args: string[], signal?: AbortSignal): Promise<{ stderr: stri
 
 function mapSarvamLanguage(lang: CaptionLanguage): {
   languageCode: string;
-  mode: "transcribe" | "translit";
+  mode: "transcribe" | "codemix";
+  romanizeIndic: boolean;
 } {
   switch (lang) {
     case "tenglish":
-      return { languageCode: "te-IN", mode: "translit" };
+      // codemix preserves exact English spelling & acronyms (e.g. "K.S.", "CBI");
+      // non-Latin Telugu tokens are then converted to Roman without touching English words.
+      return { languageCode: "te-IN", mode: "codemix", romanizeIndic: true };
     case "hinglish":
-      return { languageCode: "hi-IN", mode: "translit" };
+      return { languageCode: "hi-IN", mode: "codemix", romanizeIndic: true };
     case "te":
-      return { languageCode: "te-IN", mode: "transcribe" };
+      return { languageCode: "te-IN", mode: "transcribe", romanizeIndic: false };
     case "hi":
-      return { languageCode: "hi-IN", mode: "transcribe" };
+      return { languageCode: "hi-IN", mode: "transcribe", romanizeIndic: false };
     case "kn":
-      return { languageCode: "kn-IN", mode: "transcribe" };
+      return { languageCode: "kn-IN", mode: "transcribe", romanizeIndic: false };
     case "ta":
-      return { languageCode: "ta-IN", mode: "transcribe" };
+      return { languageCode: "ta-IN", mode: "transcribe", romanizeIndic: false };
     case "en":
-      return { languageCode: "en-IN", mode: "transcribe" };
+      return { languageCode: "en-IN", mode: "transcribe", romanizeIndic: false };
     case "mixed":
     case "auto":
     default:
-      return { languageCode: "unknown", mode: "translit" };
+      return { languageCode: "unknown", mode: "codemix", romanizeIndic: true };
   }
 }
 
@@ -144,7 +146,7 @@ async function callSarvamSttChunk(params: {
   chunkPath: string;
   apiKey: string;
   languageCode: string;
-  mode: "transcribe" | "translit";
+  mode: "transcribe" | "codemix";
   keyterms: string[];
   signal?: AbortSignal;
 }): Promise<SarvamSttResponse> {
@@ -244,10 +246,11 @@ export class SarvamTranscriber implements Transcriber {
 
       const wavStat = fs.statSync(normWav);
       const audioDurationSec = Math.max(0.1, roundSec(Math.max(0, wavStat.size - 44) / 32000));
-      const { languageCode, mode } = mapSarvamLanguage(options.language);
+      const { languageCode, mode, romanizeIndic } = mapSarvamLanguage(options.language);
 
-      // Slice into <= 25 s WAV chunks to satisfy Sarvam sync REST limit (30 s).
-      const numChunks = Math.max(1, Math.ceil(audioDurationSec / CHUNK_SEC));
+      // Detect real acoustic pauses FIRST so chunk boundaries land in quiet gaps (never mid-word).
+      const acousticPauses = await detectAcousticPauses(normWav, audioDurationSec, options.signal);
+      const chunks = planSilenceAwareChunks(audioDurationSec, acousticPauses);
       const keyterms = (options.customWords ?? [])
         .map((w) => w.trim().slice(0, 64))
         .filter(Boolean);
@@ -256,15 +259,16 @@ export class SarvamTranscriber implements Transcriber {
       let detectedLanguage: string | null = null;
       let wordIdx = 1;
 
-      for (let i = 0; i < numChunks; i++) {
+      for (let i = 0; i < chunks.length; i++) {
         if (options.signal?.aborted) throw new Error("Cancelled");
-        const offsetSec = i * CHUNK_SEC;
-        const durSec = Math.min(CHUNK_SEC, audioDurationSec - offsetSec);
+        const chunk = chunks[i]!;
+        const offsetSec = chunk.startSec;
+        const durSec = chunk.durationSec;
         if (durSec < 0.08) continue;
 
         const chunkPath =
-          numChunks === 1 ? normWav : path.join(tmpDir, `chunk-${String(i).padStart(3, "0")}.wav`);
-        if (numChunks > 1) {
+          chunks.length === 1 ? normWav : path.join(tmpDir, `chunk-${String(i).padStart(3, "0")}.wav`);
+        if (chunks.length > 1) {
           await runFfmpeg(
             [
               "-y",
@@ -284,11 +288,11 @@ export class SarvamTranscriber implements Transcriber {
           );
         }
 
-        const pct = Math.min(90, 15 + Math.round((i / numChunks) * 72));
+        const pct = Math.min(90, 15 + Math.round((i / chunks.length) * 72));
         options.onProgress?.(
           pct,
-          numChunks > 1
-            ? `Generating captions (${i + 1}/${numChunks})…`
+          chunks.length > 1
+            ? `Generating captions (${i + 1}/${chunks.length})…`
             : "Generating captions…",
         );
 
@@ -341,9 +345,13 @@ export class SarvamTranscriber implements Transcriber {
         }
       }
 
+      // Convert ONLY non-Latin Indic tokens to Roman so English words & acronyms stay exact.
+      const normalizedWords = romanizeIndic
+        ? allWords.map((w) => ({ ...w, text: transliterateWordToRoman(w.text) }))
+        : allWords;
+
       const dict = readCustomDictionary();
-      const correctedWords = applyCustomDictionary(allWords, dict);
-      const acousticPauses = await detectAcousticPauses(normWav, audioDurationSec, options.signal);
+      const correctedWords = applyCustomDictionary(normalizedWords, dict);
 
       const base: Transcript = applyTranscriptHeuristics({
         version: 1,

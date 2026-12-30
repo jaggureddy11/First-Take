@@ -18,6 +18,21 @@ external tools used by this project.
 | `vitest` | `5.1.2` | `MIT` | Unit tests (dev) |
 | `@playwright/test` | `1.66.1` | `Apache-2.0` | E2E regression tests (dev) |
 
+## Permitted `BlueOak-1.0.0` Dependencies
+
+This project permits dependencies licensed under the **Blue Oak Model License
+1.0.0** ([https://blueoakcouncil.org/license/1.0.0](https://blueoakcouncil.org/license/1.0.0)).
+Current transitive package under `BlueOak-1.0.0`:
+
+- **`graceful-fs`** (`4.2.12`, via `@tailwindcss/postcss` →
+  `@tailwindcss/node` → `enhanced-resolve` → `graceful-fs`, repository:
+  `https://github.com/isaacs/node-graceful-fs`):
+  Licensed under the Blue Oak Model License, Version 1.0.0 —
+  [https://blueoakcouncil.org/license/1.0.0](https://blueoakcouncil.org/license/1.0.0).
+  As far as the law allows, this software comes as is, without any warranty or
+  condition, and no contributor will be liable for any damages related to this
+  software or license.
+
 ## Named License-Gate Exception
 
 - **`caniuse-lite`** (`CC-BY-4.0`, transitive dependency of Next.js / Browserslist):

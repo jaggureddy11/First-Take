@@ -6,6 +6,7 @@ const ALLOWED_LICENSES = new Set([
   "MIT",
   "ISC",
   "Apache-2.0",
+  "BlueOak-1.0.0",
   "OFL-1.1",
   "Unlicense",
   "MPL-2.0",
@@ -32,7 +33,7 @@ const BANNED_EXACT = new Set([
 
 const BANNED_PREFIXES = ["@gsap/", "@remotion/", "@img/sharp-"];
 
-const ALLOWED_LICENSE_RE = /^(MIT|ISC|Apache-2\.0|OFL-1\.1|Unlicense|MPL-2\.0|BSD(?:-[23]-Clause(?:-Clear)?)?)$/i;
+const ALLOWED_LICENSE_RE = /^(MIT|ISC|Apache-2\.0|BlueOak-1\.0\.0|OFL-1\.1|Unlicense|MPL-2\.0|BSD(?:-[23]-Clause(?:-Clear)?)?)$/i;
 
 function isBannedName(name) {
   if (BANNED_EXACT.has(name)) return true;

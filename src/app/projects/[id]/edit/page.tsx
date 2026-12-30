@@ -6,7 +6,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CompositionOverlay } from "@/components/composition-overlay";
 import { StudioHeader } from "@/components/studio-header";
 import { ViewportGuard } from "@/components/viewport-guard";
-import { CAPTION_STYLE_PRESETS, CTA_LABELS, TEMPLATE_LABELS } from "@/lib/composition/templates";
+import {
+  CAPTION_STYLE_PRESETS,
+  CTA_LABELS,
+  getCaptionFontStack,
+  TEMPLATE_LABELS,
+} from "@/lib/composition/templates";
 import {
   buildCaptionCues,
   buildSegmentsFromEdits,
@@ -613,6 +618,46 @@ export default function EditPage() {
     commitChange(transcript, { ...edl, events: [...edl.events, newEv] });
   };
 
+  const applyCaptionStyle = (nextStyle: CaptionStyleId) => {
+    if (!edl) return;
+    const preset = CAPTION_STYLE_PRESETS.find((p) => p.id === nextStyle);
+    commitChange(transcript, { ...edl, captionStyle: nextStyle });
+    if (preset && project) {
+      const nextBrand = { ...project.brand, captionFont: preset.recommendedFont };
+      setProject({ ...project, brand: nextBrand });
+      void fetch(`/api/projects/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brand: nextBrand }),
+      });
+    }
+  };
+
+  const handleCtaPointerDrag = (eventId: string, e: React.PointerEvent<HTMLDivElement>) => {
+    const container = e.currentTarget.parentElement;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    const onMove = (me: PointerEvent) => {
+      const x = Math.max(0.12, Math.min(0.88, (me.clientX - rect.left) / rect.width));
+      const y = Math.max(0.12, Math.min(0.88, (me.clientY - rect.top) / rect.height));
+      updateEvent(eventId, (cur) =>
+        cur.type === "cta"
+          ? { ...cur, positionX: Number(x.toFixed(3)), positionY: Number(y.toFixed(3)) }
+          : cur,
+      );
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
   const setRatio = (ratio: AspectRatio) => {
     if (!edl || !project) return;
     commitChange(transcript, { ...edl, ratio });
@@ -1060,7 +1105,108 @@ export default function EditPage() {
                   youtubeEndScreenSec={edl.youtubeEndScreenSec}
                   assetBaseUrl={`/api/projects/${id}/assets`}
                 />
+                {/* Interactive drag-to-position handles for active CTAs */}
+                {resolved.resolvedEvents
+                  .filter(
+                    (res) =>
+                      res.event.type === "cta" &&
+                      res.event.enabled &&
+                      outputTime >= res.outStartSec &&
+                      outputTime <= res.outEndSec,
+                  )
+                  .map((res) => {
+                    const ev = res.event;
+                    if (ev.type !== "cta") return null;
+                    return (
+                      <div
+                        key={`drag-${ev.id}`}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Drag ${CTA_LABELS[ev.ctaKind]} button to reposition`}
+                        title="Drag to move CTA button"
+                        onPointerDown={(e) => handleCtaPointerDrag(ev.id, e)}
+                        style={{
+                          position: "absolute",
+                          left: `${ev.positionX * 100}%`,
+                          top: `${ev.positionY * 100}%`,
+                          width: `${Math.round(140 * (ev.scale ?? 1))}px`,
+                          height: `${Math.round(44 * (ev.scale ?? 1))}px`,
+                          transform: "translate(-50%, -50%)",
+                        }}
+                        className="cursor-grab rounded-full border border-transparent hover:border-white/70 active:cursor-grabbing"
+                      />
+                    );
+                  })}
               </div>
+            </div>
+
+            {/* Live visual caption-style strip (all 11 styles, real OFL fonts) */}
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-[var(--stage-line)] bg-[var(--stage-bg)] px-4 py-1.5">
+              <span className="shrink-0 pr-1 text-[10px] font-medium uppercase tracking-wide text-[var(--stage-muted)]">
+                Style
+              </span>
+              {CAPTION_STYLE_PRESETS.map((preset) => {
+                const selected = edl.captionStyle === preset.id;
+                const fontFamily = getCaptionFontStack(preset.recommendedFont);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    title={preset.description}
+                    onClick={() => applyCaptionStyle(preset.id)}
+                    className={`flex shrink-0 flex-col items-center gap-0.5 rounded border px-2.5 py-1 transition-colors ${
+                      selected
+                        ? "border-[var(--stage-fg)] bg-[var(--stage-surface)]"
+                        : "border-[var(--stage-line)] bg-[var(--stage-surface)]/45 hover:border-[var(--stage-muted)]"
+                    }`}
+                  >
+                    <span
+                      style={{
+                        fontFamily,
+                        fontSize: "11px",
+                        lineHeight: 1.15,
+                        color:
+                          preset.id === "pill" || preset.id === "tiktok_box"
+                            ? "#17181A"
+                            : preset.id === "yellow_punch"
+                              ? "#FFD400"
+                              : preset.id === "comic_stroke"
+                                ? "#FFF8DC"
+                                : "#FFFFFF",
+                        background:
+                          preset.id === "pill"
+                            ? "#EDEDEF"
+                            : preset.id === "tiktok_box"
+                              ? "#FFFFFF"
+                              : preset.id === "boxed"
+                                ? "rgba(27,28,30,0.9)"
+                                : preset.id === "red_editorial"
+                                  ? "#E5322D"
+                                  : "transparent",
+                        padding:
+                          preset.id === "pill" ||
+                          preset.id === "tiktok_box" ||
+                          preset.id === "boxed" ||
+                          preset.id === "red_editorial"
+                            ? "1px 5px"
+                            : "1px 2px",
+                        borderRadius: "3px",
+                        textTransform:
+                          preset.id === "bold_pop" ||
+                          preset.id === "yellow_punch" ||
+                          preset.id === "red_editorial" ||
+                          preset.id === "bold"
+                            ? "uppercase"
+                            : "none",
+                        opacity: preset.id === "lyric_fade" ? 0.8 : 1,
+                      }}
+                    >
+                      Aa
+                    </span>
+                    <span className="text-[10px] text-[var(--stage-muted)]">{preset.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Playback & simple timeline */}

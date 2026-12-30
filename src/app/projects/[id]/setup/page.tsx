@@ -311,14 +311,18 @@ export default function SetupPage() {
     {
       id: "mic",
       label: "Microphone level",
-      status: clipped ? "adjust" : micDb > -38 ? "good" : "adjust",
-      detail: clipped ? "Clipping detected" : `${Math.round(micDb)} dB (noise floor ${Math.round(noiseFloorDb)} dB)`,
+      status: clipped ? "adjust" : micDb > -28 ? "good" : "adjust",
+      detail: clipped
+        ? "Clipping detected"
+        : micDb <= -28
+          ? `${Math.round(micDb)} dB — too quiet (aim above −28 dB)`
+          : `${Math.round(micDb)} dB (noise floor ${Math.round(noiseFloorDb)} dB)`,
       instruction: clipped
         ? "Move a little further from the microphone or lower input volume in System Settings."
         : noiseFloorDb > -35
           ? "Background noise is high — turn off fans or move closer to the mic."
-          : micDb <= -38
-            ? "Speak at your normal volume to test the mic."
+          : micDb <= -28
+            ? "Mic is too quiet for clear captions (aim above −28 dB). Move closer or raise your mic input volume."
             : null,
     },
     {

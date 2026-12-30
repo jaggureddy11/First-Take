@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CompositionOverlay } from "@/components/composition-overlay";
 import { CapCutTimeline, type TimelineSelection } from "@/components/capcut-timeline";
+import { playPreviewSfx } from "@/lib/audio/preview-sfx";
 import { StudioHeader } from "@/components/studio-header";
 import { ViewportGuard } from "@/components/viewport-guard";
 import {
@@ -56,6 +57,7 @@ export default function EditPage() {
   const lastSavedRef = useRef<{ transcript: Transcript | null; edl: Edl } | null>(null);
   const dragSnapshotRef = useRef<{ transcript: Transcript | null; edl: Edl } | null>(null);
   const latestEdlRef = useRef<Edl | null>(null);
+  const prevOutTimeRef = useRef<number>(0);
 
   const [project, setProject] = useState<Project | null>(null);
   const [transcript, setTranscript] = useState<Transcript | null>(null);
@@ -293,15 +295,31 @@ export default function EditPage() {
         v.currentTime = nextSpan.segment.from;
         setOutputTime(nextSpan.outStartSec);
       } else {
-        setOutputTime(curSpan.outStartSec + Math.max(0, srcT - curSpan.segment.from));
+        const nextOut = curSpan.outStartSec + Math.max(0, srcT - curSpan.segment.from);
+        const prevOut = prevOutTimeRef.current;
+        if (nextOut > prevOut) {
+          for (const r of resolved.resolvedEvents) {
+            if (
+              r.event.enabled &&
+              r.event.type === "sound_effect" &&
+              prevOut < r.outStartSec &&
+              nextOut >= r.outStartSec
+            ) {
+              playPreviewSfx(r.event.sound, r.event.volume);
+            }
+          }
+        }
+        prevOutTimeRef.current = nextOut;
+        setOutputTime(nextOut);
       }
     };
     const timer = window.setInterval(tick, 40);
     return () => window.clearInterval(timer);
-  }, [playing, resolved.spans, resolved.totalDurationSec]);
+  }, [playing, resolved.spans, resolved.resolvedEvents, resolved.totalDurationSec]);
 
   const seekOutput = (outSec: number) => {
     const clamped = Math.max(0, Math.min(totalWithTail, outSec));
+    prevOutTimeRef.current = clamped;
     setOutputTime(clamped);
     const mapped = mapOutputTimeToSource(clamped, resolved.spans);
     const v = videoRef.current;
@@ -1921,6 +1939,7 @@ export default function EditPage() {
                         key={sound}
                         type="button"
                         onClick={() => {
+                          playPreviewSfx(sound, 0.45);
                           const start = Math.max(0, Math.min(Math.max(0, totalWithTail - 0.3), outputTime));
                           const newEv: EdlEvent = {
                             id: `sfx-${Date.now()}-${sound}`,

@@ -334,12 +334,17 @@ export function ScriptNotepad({ className = "" }: ScriptNotepadProps) {
         }`}
       >
         {/* Header bar */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--stage-line)] px-3 py-2">
+        <div className={`flex shrink-0 items-center justify-between gap-2 border-b border-[var(--stage-line)] px-3 ${isTopCenter ? "py-1" : "py-2"}`}>
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-sm font-medium tracking-tight text-[var(--stage-fg)] whitespace-nowrap">
               Notes
             </span>
-            {!collapsed && activeTab === "key-points" && keyPoints.length > 0 && (
+            {!collapsed && isTopCenter && (
+              <span className="truncate text-xs text-[var(--stage-muted)]">
+                Top-centre keeps your eyes nearest the camera lens.
+              </span>
+            )}
+            {!collapsed && !isTopCenter && activeTab === "key-points" && keyPoints.length > 0 && (
               <span className="text-xs text-[var(--stage-muted)] tabular-nums whitespace-nowrap">
                 {checkedCount}/{keyPoints.length}
               </span>
@@ -403,14 +408,8 @@ export function ScriptNotepad({ className = "" }: ScriptNotepadProps) {
 
         {!collapsed && (
           <div id="firsttake-notes-body" className="flex min-h-0 flex-1 flex-col">
-            {isTopCenter && (
-              <p className="shrink-0 border-b border-[var(--stage-line)] bg-[var(--stage-bg)] px-3 py-1 text-xs text-[var(--stage-muted)]">
-                Top-centre keeps your eyes nearest the camera lens.
-              </p>
-            )}
-
             {/* Tabs + zoom + auto-scroll controls */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--stage-line)] px-3 py-1.5">
+            <div className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--stage-line)] px-3 ${isTopCenter ? "py-1" : "py-1.5"}`}>
               <div
                 role="tablist"
                 aria-label="Notes view"

@@ -1,10 +1,13 @@
 # Progress — `firsttake` (`docs/GOAL.md`)
 
 **Updated:** 30 December 2026
-**Current Stage:** All audited editor & export bugs fixed and live at `http://127.0.0.1:3000`.
-**Active Baseline:** `main` (verified `pnpm typecheck`, `8/8` files / `73/73` unit tests, `check:licenses` `90` pkgs, `next build` without `sharp`)
+**Current Stage:** `/edit` refined and verified live at `http://127.0.0.1:3000` (zero model names visible in UI).
+**Active Baseline:** `main` (verified `pnpm typecheck`, `9/9` files / `76/76` unit tests, `check:licenses` `90` pkgs, `next build` without `sharp`)
 
 ## Recent Milestones (`a407511` → HEAD)
+- [x] **Editor polish & bug fixes (this commit):** Removed duplicate caption-style `<select>` and duplicate `⌘Z` listener (fixed double-undo); added `Reset cuts` button (undoable), preview-only `Safe zones` toggle (`getSafeZoneInsets`), `Mute` (`M`) synced to `<video>` and WebAudio SFX preview, `?` keyboard shortcuts dialog, EOF playhead clamping after cuts, `Shift+click` transcript word jump, `Reframe` track visibility on `FX` lane, capitalized event labels, and click-event-to-seek without input/button bubbling. Verified `MODEL_NAME_MATCHES=0` in rendered DOM, real `59.8s` take captioned in **`4.28s`** (`92` words, `11` acoustic pauses, exact names/acronyms).
+- [x] **Captions accuracy (`aa84149`):** Silence-aware chunking (`planSilenceAwareChunks`), `codemix` mode preserving exact English/acronyms, `auto` detect default.
+- [x] **Streaming video import (`aabeaeb`):** Direct MP4/MOV/WebM/MKV import via `POST /api/projects/import` straight into `/edit`.
 - [x] **Procedural SFX synthesis & mixing (`91f284d`):** `pop`, `click`, `chime`, `whoosh` synthesized via FFmpeg (`38.1x` realtime, `normalize=0`, zero copyright risk) with playhead triggers in `/edit`.
 - [x] **Waveform & Dictionary UI (`4ef284c`):** Cached FFmpeg `601`-bin audio waveform rendered inside `V1` clips (`/api/projects/[id]/waveform`) + collapsible Saved Replacements manager (`/api/dictionary`).
 - [x] **CapCut/NLE editing upgrades (`255eca7`):** Magnetic snap + visual guide, `0.5×–2×` playback speed, auto-scroll playhead, readable clip pill badge, Duplicate overlay, transcript search (click-to-jump), full `J/K/L` + arrow + `S`/`⌘B`/`Delete`/`⌘Z` shortcuts.

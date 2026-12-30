@@ -21,6 +21,7 @@ import {
   mapOutputTimeToSource,
   resolveEdlEvents,
 } from "@/lib/edl";
+import { getSafeZoneInsets } from "@/lib/config/safe-zones";
 import { computeCropBox, EXPORT_TARGETS, RATIO_OPTIONS, type AspectRatio } from "@/lib/framing";
 import type { CtaKind } from "@/lib/schemas/brand";
 import type {
@@ -46,8 +47,6 @@ interface JobStatus {
   error: string | null;
 }
 
-const CAPTION_STYLES = CAPTION_STYLE_PRESETS;
-
 export default function EditPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -67,6 +66,9 @@ export default function EditPage() {
   const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
   const [dictionary, setDictionary] = useState<Record<string, string>>({});
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [showSafeZones, setShowSafeZones] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [transcriptQuery, setTranscriptQuery] = useState("");
   const [future, setFuture] = useState<Array<{ transcript: Transcript | null; edl: Edl }>>([]);
 
@@ -296,7 +298,7 @@ export default function EditPage() {
       } else {
         const nextOut = curSpan.outStartSec + Math.max(0, srcT - curSpan.segment.from);
         const prevOut = prevOutTimeRef.current;
-        if (nextOut > prevOut) {
+        if (nextOut > prevOut && !muted) {
           for (const r of resolved.resolvedEvents) {
             if (
               r.event.enabled &&
@@ -314,7 +316,7 @@ export default function EditPage() {
     };
     const timer = window.setInterval(tick, 40);
     return () => window.clearInterval(timer);
-  }, [playing, resolved.spans, resolved.resolvedEvents, resolved.totalDurationSec]);
+  }, [playing, muted, resolved.spans, resolved.resolvedEvents, resolved.totalDurationSec]);
 
   const seekOutput = (outSec: number) => {
     const clamped = Math.max(0, Math.min(totalWithTail, outSec));
@@ -347,6 +349,26 @@ export default function EditPage() {
   useEffect(() => {
     if (videoRef.current) videoRef.current.playbackRate = playbackRate;
   }, [playbackRate]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.muted = muted;
+  }, [muted]);
+
+  // Keep playhead clamped within the edited output timeline whenever cuts shorten it.
+  useEffect(() => {
+    if (outputTime > totalWithTail) {
+      const clamped = Math.max(0, totalWithTail);
+      prevOutTimeRef.current = clamped;
+      setOutputTime(clamped);
+      const mapped = mapOutputTimeToSource(clamped, resolved.spans);
+      const v = videoRef.current;
+      if (mapped && v) {
+        const idx = resolved.spans.findIndex((s) => s.segment.id === mapped.segment.id);
+        if (idx >= 0) spanIdxRef.current = idx;
+        v.currentTime = mapped.sourceTimeSec;
+      }
+    }
+  }, [outputTime, totalWithTail, resolved.spans]);
 
   const runTranscribe = async () => {
     setError(null);
@@ -402,22 +424,6 @@ export default function EditPage() {
       spanIdxRef.current = 0;
     }
   }, [resolved.spans.length]);
-
-  // Keyboard shortcuts for Undo / Redo.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t && ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
-      if (e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
 
   const mappedWordTimes = useMemo(() => {
     const map = new Map<string, { outStartSec: number; outEndSec: number }>();
@@ -500,6 +506,31 @@ export default function EditPage() {
       preservedPauseCuts(edl),
     );
     commitChange({ ...transcript, words: nextWords }, { ...edl, segments: nextSegs });
+  };
+
+  const hasCuts = useMemo(() => {
+    if (!edl) return false;
+    const deletedWord = transcript?.words.some((w) => w.deleted) ?? false;
+    const disabledSeg = edl.segments.some((s) => !s.enabled);
+    return deletedWord || disabledSeg;
+  }, [edl, transcript]);
+
+  const resetAllCuts = () => {
+    if (!edl || !project?.sourceMedia) return;
+    const fullDur = Math.max(0.5, project.sourceMedia.durationMs / 1000);
+    const restoredTranscript = transcript
+      ? { ...transcript, words: transcript.words.map((w) => ({ ...w, deleted: false })) }
+      : null;
+    const fullSegment = {
+      id: `seg-full-${Date.now()}`,
+      sourceId: edl.segments[0]?.sourceId ?? ("cam" as const),
+      from: 0,
+      to: Number(fullDur.toFixed(3)),
+      enabled: true,
+      kind: "speech" as const,
+      reason: "Full recording",
+    };
+    commitChange(restoredTranscript, { ...edl, segments: [fullSegment] });
   };
 
   const runDirector = async (command?: string, mode: "rules" | "auto" = "rules") => {
@@ -852,7 +883,17 @@ export default function EditPage() {
       ) {
         return;
       }
-      if (e.code === "Space" || e.key === "k" || e.key === "K") {
+      if (e.key === "Escape") {
+        if (showShortcuts) {
+          e.preventDefault();
+          setShowShortcuts(false);
+        } else if (timelineSelection) {
+          setTimelineSelection(null);
+        }
+      } else if ((e.key === "m" || e.key === "M") && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setMuted((v) => !v);
+      } else if (e.code === "Space" || e.key === "k" || e.key === "K") {
         e.preventDefault();
         togglePlay();
       } else if (e.key === "j" || e.key === "J") {
@@ -991,6 +1032,7 @@ export default function EditPage() {
       : project.framing.cropOffsetY;
 
   const crop = computeCropBox(srcW, srcH, previewRot, edl.ratio, activeCropX, activeCropY);
+  const safeZone = getSafeZoneInsets(edl.ratio);
   const scale = frameW > 0 && crop.width > 0 ? frameW / crop.width : 1;
   const cx = crop.x + crop.width / 2 - crop.effectiveWidth / 2;
   const cy = crop.y + crop.height / 2 - crop.effectiveHeight / 2;
@@ -1004,7 +1046,46 @@ export default function EditPage() {
           activeStep="edit"
           theme="dark"
           rightSlot={
-            <div className="flex items-center gap-2">
+            <div className="relative flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowShortcuts((v) => !v)}
+                aria-expanded={showShortcuts}
+                title="Keyboard shortcuts"
+                className="rounded border border-[var(--stage-line)] px-2 py-1 text-xs text-[var(--stage-muted)] hover:text-[var(--stage-fg)]"
+              >
+                ?
+              </button>
+              {showShortcuts && (
+                <div
+                  role="dialog"
+                  aria-label="Keyboard shortcuts"
+                  className="absolute right-0 top-9 z-40 w-64 rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] p-3 text-xs text-[var(--stage-fg)] shadow-lg"
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="font-medium">Keyboard shortcuts</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowShortcuts(false)}
+                      className="text-[10px] text-[var(--stage-muted)] hover:text-[var(--stage-fg)]"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+                    <dt className="font-mono text-[var(--stage-muted)]">Space / K</dt><dd>Play or pause</dd>
+                    <dt className="font-mono text-[var(--stage-muted)]">J / L</dt><dd>Jump −1s / +1s</dd>
+                    <dt className="font-mono text-[var(--stage-muted)]">← / →</dt><dd>Step −0.1s / +0.1s</dd>
+                    <dt className="font-mono text-[var(--stage-muted)]">Shift+←/→</dt><dd>Step −1s / +1s</dd>
+                    <dt className="font-mono text-[var(--stage-muted)]">Home / End</dt><dd>Start / End</dd>
+                    <dt className="font-mono text-[var(--stage-muted)]">S / ⌘B</dt><dd>Split clip at playhead</dd>
+                    <dt className="font-mono text-[var(--stage-muted)]">Delete</dt><dd>Cut or delete selected</dd>
+                    <dt className="font-mono text-[var(--stage-muted)]">M</dt><dd>Mute or unmute</dd>
+                    <dt className="font-mono text-[var(--stage-muted)]">⌘Z / ⌘⇧Z</dt><dd>Undo / Redo</dd>
+                    <dt className="font-mono text-[var(--stage-muted)]">Shift+click</dt><dd>Jump to transcript word</dd>
+                  </dl>
+                </div>
+              )}
               <button
                 type="button"
                 disabled={history.length === 0}
@@ -1190,31 +1271,15 @@ export default function EditPage() {
                 >
                   +50ms
                 </button>
-                <select
-                  aria-label="Caption style"
-                  value={edl.captionStyle}
-                  onChange={(e) => {
-                    const nextStyle = e.target.value as CaptionStyleId;
-                    const preset = CAPTION_STYLE_PRESETS.find((p) => p.id === nextStyle);
-                    commitChange(transcript, { ...edl, captionStyle: nextStyle });
-                    if (preset && project) {
-                      const nextBrand = { ...project.brand, captionFont: preset.recommendedFont };
-                      setProject({ ...project, brand: nextBrand });
-                      void fetch(`/api/projects/${id}`, {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ brand: nextBrand }),
-                      });
-                    }
-                  }}
-                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1"
+                <button
+                  type="button"
+                  onClick={resetAllCuts}
+                  disabled={!hasCuts}
+                  title="Restore all cut words and clips (undoable with ⌘Z)"
+                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 disabled:opacity-40"
                 >
-                  {CAPTION_STYLES.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.label}
-                    </option>
-                  ))}
-                </select>
+                  Reset cuts
+                </button>
               </div>
             )}
 
@@ -1265,7 +1330,7 @@ export default function EditPage() {
                         className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-[11px]"
                       />
                       <p className="text-[11px] text-[var(--stage-muted)]">
-                        Click a word to cut or restore. Double-click to edit. Dashed = filler.
+                        Click to cut/restore, Shift+click to jump, double-click to edit. Dashed = filler.
                       </p>
                     </div>
                   )}
@@ -1338,9 +1403,9 @@ export default function EditPage() {
                       <button
                         key={w.id}
                         type="button"
-                        title={`${w.startSec.toFixed(2)}s — Click to cut/restore, double-click to edit text`}
+                        title={`${w.startSec.toFixed(2)}s — Click to cut/restore, Shift+click to jump, double-click to edit text`}
                         onClick={(e) => {
-                          if (isMatch && mappedTiming && !w.deleted && !e.altKey) {
+                          if ((e.shiftKey || isMatch) && mappedTiming && !w.deleted && !e.altKey) {
                             seekOutput(mappedTiming.outStartSec);
                             return;
                           }
@@ -1388,6 +1453,7 @@ export default function EditPage() {
                   src={`/api/projects/${id}/media`}
                   preload="auto"
                   playsInline
+                  muted={muted}
                   onLoadedMetadata={(e) => {
                     // Ensure Chromium paints frame 0 instead of staying black before first seek.
                     if (e.currentTarget.currentTime === 0) {
@@ -1422,6 +1488,44 @@ export default function EditPage() {
                   youtubeEndScreenSec={edl.youtubeEndScreenSec}
                   assetBaseUrl={`/api/projects/${id}/assets`}
                 />
+                {/* Preview-only safe-zone overlay (never exported) */}
+                {showSafeZones && (
+                  <div
+                    aria-label={safeZone.label}
+                    className="pointer-events-none absolute inset-0 z-20"
+                  >
+                    <div
+                      style={{ height: `${safeZone.top * 100}%` }}
+                      className="absolute left-0 right-0 top-0 border-b border-dashed border-white/55 bg-black/30"
+                    />
+                    <div
+                      style={{ height: `${safeZone.bottom * 100}%` }}
+                      className="absolute bottom-0 left-0 right-0 border-t border-dashed border-white/55 bg-black/30"
+                    />
+                    <div
+                      style={{
+                        top: `${safeZone.top * 100}%`,
+                        bottom: `${safeZone.bottom * 100}%`,
+                        width: `${safeZone.left * 100}%`,
+                      }}
+                      className="absolute left-0 border-r border-dashed border-white/45 bg-black/20"
+                    />
+                    <div
+                      style={{
+                        top: `${safeZone.top * 100}%`,
+                        bottom: `${safeZone.bottom * 100}%`,
+                        width: `${safeZone.right * 100}%`,
+                      }}
+                      className="absolute right-0 border-l border-dashed border-white/45 bg-black/20"
+                    />
+                    <span
+                      style={{ top: `${Math.max(2, safeZone.top * 100 - 5)}%` }}
+                      className="absolute left-1/2 -translate-x-1/2 rounded bg-black/65 px-1.5 py-0.5 text-[9px] text-white/90"
+                    >
+                      {safeZone.label} (preview only)
+                    </span>
+                  </div>
+                )}
                 {/* Interactive drag-to-position handles for active CTAs */}
                 {resolved.resolvedEvents
                   .filter(
@@ -1599,6 +1703,10 @@ export default function EditPage() {
               totalDurationSec={resolved.totalDurationSec}
               outputTime={outputTime}
               playing={playing}
+              muted={muted}
+              onToggleMute={() => setMuted((v) => !v)}
+              showSafeZones={showSafeZones}
+              onToggleSafeZones={() => setShowSafeZones((v) => !v)}
               playbackRate={playbackRate}
               onChangePlaybackRate={setPlaybackRate}
               selection={timelineSelection}
@@ -1716,20 +1824,32 @@ export default function EditPage() {
                       No edits yet. You decide — every AI change can be toggled off here.
                     </p>
                   ) : (
-                    edl.events.map((ev) => (
+                    edl.events.map((ev) => {
+                      const resolvedEv = resolved.resolvedEvents.find((r) => r.event.id === ev.id);
+                      const isSel = timelineSelection?.kind === "event" && timelineSelection.id === ev.id;
+                      return (
                       <div
                         key={ev.id}
-                        className="space-y-1 rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-2"
+                        onClick={() => {
+                          setTimelineSelection({ kind: "event", id: ev.id });
+                          if (resolvedEv) seekOutput(resolvedEv.outStartSec);
+                        }}
+                        className={`cursor-pointer space-y-1 rounded border bg-[var(--stage-bg)] p-2 ${
+                          isSel ? "border-[var(--stage-fg)]" : "border-[var(--stage-line)]"
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <label className="flex items-center gap-1.5 font-medium">
+                          <label
+                            onClick={(e) => e.stopPropagation()}
+                            className="flex items-center gap-1.5 font-medium"
+                          >
                             <input
                               type="checkbox"
                               checked={ev.enabled}
                               onChange={() => toggleEventEnabled(ev.id)}
                               className="accent-[var(--stage-fg)]"
                             />
-                            <span>
+                            <span className="capitalize">
                               {ev.type === "cta"
                                 ? `${CTA_LABELS[ev.ctaKind]} button`
                                 : ev.type === "graphic"
@@ -1739,7 +1859,10 @@ export default function EditPage() {
                           </label>
                           <button
                             type="button"
-                            onClick={() => removeEvent(ev.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeEvent(ev.id);
+                            }}
                             className="text-[var(--stage-muted)] hover:text-[var(--stage-fg)]"
                           >
                             Remove
@@ -1747,7 +1870,10 @@ export default function EditPage() {
                         </div>
                         <p className="text-[11px] text-[var(--stage-muted)]">{ev.reason}</p>
                         {ev.anchor.kind === "program_span" && (
-                          <div className="grid grid-cols-2 gap-1.5 pt-1 text-[10px] text-[var(--stage-muted)]">
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="grid grid-cols-2 gap-1.5 pt-1 text-[10px] text-[var(--stage-muted)]"
+                          >
                             <label className="flex items-center gap-1">
                               <span>Start</span>
                               <input
@@ -1809,7 +1935,10 @@ export default function EditPage() {
                           </div>
                         )}
                         {ev.type === "cta" && (
-                          <div className="grid grid-cols-3 gap-1 pt-1 text-[10px] text-[var(--stage-muted)]">
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="grid grid-cols-3 gap-1 pt-1 text-[10px] text-[var(--stage-muted)]"
+                          >
                             <label className="flex flex-col gap-0.5">
                               <span>X {Math.round(ev.positionX * 100)}%</span>
                               <input
@@ -1860,6 +1989,7 @@ export default function EditPage() {
                         {ev.type === "graphic" && (ev.template === "keyword" || ev.template === "title" || ev.template === "lower_third" || ev.template === "quote" || ev.template === "chapter" || ev.template === "stat" || ev.template === "screen_callout") && (
                           <input
                             type="text"
+                            onClick={(e) => e.stopPropagation()}
                             value={ev.props.text ?? ev.props.title ?? ""}
                             onChange={(e) => {
                               const val = e.target.value;
@@ -1874,7 +2004,8 @@ export default function EditPage() {
                           />
                         )}
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -1943,7 +2074,7 @@ export default function EditPage() {
                         key={sound}
                         type="button"
                         onClick={() => {
-                          playPreviewSfx(sound, 0.45);
+                          if (!muted) playPreviewSfx(sound, 0.45);
                           const start = Math.max(0, Math.min(Math.max(0, totalWithTail - 0.3), outputTime));
                           const newEv: EdlEvent = {
                             id: `sfx-${Date.now()}-${sound}`,

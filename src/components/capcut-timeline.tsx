@@ -21,6 +21,10 @@ export interface CapCutTimelineProps {
   totalDurationSec: number;
   outputTime: number;
   playing: boolean;
+  muted: boolean;
+  onToggleMute: () => void;
+  showSafeZones: boolean;
+  onToggleSafeZones: () => void;
   playbackRate: number;
   onChangePlaybackRate: (rate: number) => void;
   selection: TimelineSelection;
@@ -50,10 +54,11 @@ function eventLabel(ev: EdlEvent): string {
   if (ev.type === "cta") return `${CTA_LABELS[ev.ctaKind]}`;
   if (ev.type === "graphic") return ev.props.text || ev.props.title || TEMPLATE_LABELS[ev.template];
   if (ev.type === "zoom") return `Zoom ${ev.scale.toFixed(2)}×`;
+  if (ev.type === "reframe") return "Reframe";
   if (ev.type === "music") return "Music";
   if (ev.type === "sound_effect") return `SFX: ${ev.sound}`;
   if (ev.type === "caption_style") return `Style: ${ev.styleId}`;
-  return ev.type;
+  return "Event";
 }
 
 const TRACK_HEADER_W = 64;
@@ -68,6 +73,10 @@ export function CapCutTimeline({
   totalDurationSec,
   outputTime,
   playing,
+  muted,
+  onToggleMute,
+  showSafeZones,
+  onToggleSafeZones,
   playbackRate,
   onChangePlaybackRate,
   selection,
@@ -288,6 +297,7 @@ export function CapCutTimeline({
     (r) =>
       (r.event.type === "graphic" && r.event.template === "progress_bar") ||
       r.event.type === "zoom" ||
+      r.event.type === "reframe" ||
       r.event.type === "music" ||
       r.event.type === "sound_effect" ||
       r.event.type === "caption_style",
@@ -385,13 +395,43 @@ export function CapCutTimeline({
                 title="Delete selected overlay (Delete)"
                 className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 hover:border-[var(--stage-fg)]"
               >
-                Delete {selectedEvent.type}
+                Delete {selectedEvent.type.replace("_", " ")}
               </button>
             </>
           )}
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Mute / Unmute */}
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-pressed={muted}
+            title="Mute or unmute preview audio (M)"
+            className={`rounded border px-1.5 py-0.5 text-[10px] ${
+              muted
+                ? "border-[var(--stage-fg)] bg-[var(--stage-fg)] font-medium text-[var(--stage-bg)]"
+                : "border-[var(--stage-line)] bg-[var(--stage-bg)] text-[var(--stage-muted)] hover:text-[var(--stage-fg)]"
+            }`}
+          >
+            {muted ? "Muted" : "Mute"}
+          </button>
+
+          {/* Safe zones overlay toggle (preview only) */}
+          <button
+            type="button"
+            onClick={onToggleSafeZones}
+            aria-pressed={showSafeZones}
+            title="Show platform UI safe-zone guides in preview (never exported)"
+            className={`rounded border px-1.5 py-0.5 text-[10px] ${
+              showSafeZones
+                ? "border-[var(--stage-fg)] bg-[var(--stage-fg)] font-medium text-[var(--stage-bg)]"
+                : "border-[var(--stage-line)] bg-[var(--stage-bg)] text-[var(--stage-muted)] hover:text-[var(--stage-fg)]"
+            }`}
+          >
+            Safe zones
+          </button>
+
           {/* Playback speed */}
           <select
             aria-label="Playback speed"

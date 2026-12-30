@@ -488,6 +488,104 @@ export function detectRepeatedTakes(words: readonly TranscriptWord[]): Transcrip
   return repeats;
 }
 
+export function mergePauses(
+  wordGapPauses: readonly TranscriptPause[],
+  acousticPauses: readonly TranscriptPause[],
+): TranscriptPause[] {
+  const combined = [...wordGapPauses, ...acousticPauses]
+    .filter((p) => p.endSec - p.startSec >= 0.25)
+    .sort((a, b) => a.startSec - b.startSec);
+  const out: TranscriptPause[] = [];
+  for (const p of combined) {
+    const last = out[out.length - 1];
+    if (last && p.startSec <= last.endSec + 0.08) {
+      last.endSec = roundSec(Math.max(last.endSec, p.endSec));
+      last.durationSec = roundSec(last.endSec - last.startSec);
+    } else {
+      out.push({
+        id: `p-${out.length + 1}`,
+        startSec: roundSec(p.startSec),
+        endSec: roundSec(p.endSec),
+        durationSec: roundSec(p.endSec - p.startSec),
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Splits output segment spans into sub-slices at every active zoom/reframe boundary
+ * so zooms & reframes inside a single long clip render at their exact start/end times.
+ */
+export function buildRenderSlices(
+  spans: readonly OutputSegmentSpan[],
+  resolvedEvents: readonly ResolvedEvent[],
+  baseCrop: { cropOffsetX: number; cropOffsetY: number },
+  minSliceSec = 0.04,
+): Array<{
+  srcFrom: number;
+  srcTo: number;
+  outStart: number;
+  outEnd: number;
+  zoomScale: number;
+  cropOffsetX: number;
+  cropOffsetY: number;
+}> {
+  const spatialEvents = resolvedEvents.filter(
+    (r) => r.event.enabled && (r.event.type === "zoom" || r.event.type === "reframe"),
+  );
+  const slices: Array<{
+    srcFrom: number;
+    srcTo: number;
+    outStart: number;
+    outEnd: number;
+    zoomScale: number;
+    cropOffsetX: number;
+    cropOffsetY: number;
+  }> = [];
+
+  for (const sp of spans) {
+    const breaks = new Set<number>([sp.outStartSec, sp.outEndSec]);
+    for (const r of spatialEvents) {
+      if (r.outStartSec > sp.outStartSec + minSliceSec && r.outStartSec < sp.outEndSec - minSliceSec) {
+        breaks.add(roundSec(r.outStartSec));
+      }
+      if (r.outEndSec > sp.outStartSec + minSliceSec && r.outEndSec < sp.outEndSec - minSliceSec) {
+        breaks.add(roundSec(r.outEndSec));
+      }
+    }
+    const pts = Array.from(breaks).sort((a, b) => a - b);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      if (b - a < minSliceSec) continue;
+      const mid = (a + b) / 2;
+      const activeZoom = spatialEvents.find(
+        (r) => r.event.type === "zoom" && mid >= r.outStartSec && mid < r.outEndSec,
+      );
+      const activeReframe = spatialEvents.find(
+        (r) => r.event.type === "reframe" && mid >= r.outStartSec && mid < r.outEndSec,
+      );
+      slices.push({
+        srcFrom: roundSec(sp.segment.from + (a - sp.outStartSec)),
+        srcTo: roundSec(sp.segment.from + (b - sp.outStartSec)),
+        outStart: roundSec(a),
+        outEnd: roundSec(b),
+        zoomScale: activeZoom?.event.type === "zoom" ? activeZoom.event.scale : 1,
+        cropOffsetX:
+          activeReframe?.event.type === "reframe"
+            ? activeReframe.event.cropOffsetX
+            : baseCrop.cropOffsetX,
+        cropOffsetY:
+          activeReframe?.event.type === "reframe"
+            ? activeReframe.event.cropOffsetY
+            : baseCrop.cropOffsetY,
+      });
+    }
+  }
+  return slices;
+}
+
 export function applyTranscriptHeuristics(transcript: Transcript): Transcript {
   const words = transcript.words.map((w) => ({
     ...w,

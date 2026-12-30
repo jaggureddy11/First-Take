@@ -3,12 +3,14 @@ import {
   applyTranscriptHeuristics,
   buildCaptionCues,
   buildOutputTimeline,
+  buildRenderSlices,
   buildSegmentsFromEdits,
   createDefaultEdl,
   filterValidWordAnchors,
   formatSrt,
   mapOutputTimeToSource,
   mapWordsToOutput,
+  mergePauses,
   resolveEventTiming,
 } from "@/lib/edl";
 import type { EdlEvent } from "@/lib/schemas/edl";
@@ -171,5 +173,63 @@ describe("EDL timeline maths", () => {
     expect(
       EdlSegmentSchema.safeParse({ id: "ok", from: 1, to: 4, enabled: true }).success,
     ).toBe(true);
+  });
+
+  it("sub-splits a single long clip accurately at hook zoom and reframe boundaries", () => {
+    const { spans } = buildOutputTimeline([
+      { id: "seg-1", sourceId: "cam", from: 0, to: 20, enabled: true, kind: "speech" },
+    ]);
+    const slices = buildRenderSlices(
+      spans,
+      [
+        {
+          event: {
+            id: "z1",
+            type: "zoom",
+            anchor: { kind: "words", sourceWordIds: ["w1"] },
+            scale: 1.15,
+            reason: "hook zoom",
+            enabled: true,
+            source: "ai",
+          },
+          outStartSec: 0,
+          outEndSec: 2.5,
+        },
+        {
+          event: {
+            id: "rf1",
+            type: "reframe",
+            anchor: { kind: "words", sourceWordIds: ["w2"] },
+            cropOffsetX: 0.75,
+            cropOffsetY: 0.4,
+            reason: "speaker shift",
+            enabled: true,
+            source: "ai",
+          },
+          outStartSec: 10,
+          outEndSec: 14,
+        },
+      ],
+      { cropOffsetX: 0.5, cropOffsetY: 0.5 },
+    );
+    expect(slices).toHaveLength(4);
+    expect(slices[0]).toMatchObject({ srcFrom: 0, srcTo: 2.5, zoomScale: 1.15, cropOffsetX: 0.5 });
+    expect(slices[1]).toMatchObject({ srcFrom: 2.5, srcTo: 10, zoomScale: 1, cropOffsetX: 0.5 });
+    expect(slices[2]).toMatchObject({ srcFrom: 10, srcTo: 14, zoomScale: 1, cropOffsetX: 0.75, cropOffsetY: 0.4 });
+    expect(slices[3]).toMatchObject({ srcFrom: 14, srcTo: 20, zoomScale: 1, cropOffsetX: 0.5 });
+  });
+
+  it("merges and deduplicates acoustic and word-gap pauses cleanly", () => {
+    const merged = mergePauses(
+      [{ id: "w1", startSec: 1.0, endSec: 2.0, durationSec: 1.0 }],
+      [
+        { id: "a1", startSec: 1.8, endSec: 2.5, durationSec: 0.7 },
+        { id: "a2", startSec: 5.0, endSec: 5.6, durationSec: 0.6 },
+        { id: "a3", startSec: 8.0, endSec: 8.1, durationSec: 0.1 }, // too short, dropped
+      ],
+    );
+    expect(merged).toHaveLength(2);
+    expect(merged[0]).toMatchObject({ startSec: 1, endSec: 2.5, durationSec: 1.5 });
+    expect(merged[1]).toMatchObject({ startSec: 5, endSec: 5.6, durationSec: 0.6 });
   });
 });

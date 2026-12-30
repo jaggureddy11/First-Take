@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { buildCaptionCues, formatSrt, resolveEdlEvents, roundSec } from "@/lib/edl";
+import { buildCaptionCues, buildRenderSlices, formatSrt, resolveEdlEvents, roundSec } from "@/lib/edl";
 import { buildStandaloneOverlayDocument, escapeHtml } from "@/lib/composition/templates";
 import { computeCropBox, EXPORT_TARGETS } from "@/lib/framing";
 import type { Renderer, RenderExportInput } from "@/lib/providers/renderer";
@@ -354,11 +354,6 @@ export class FfmpegRenderer implements Renderer {
       const effectiveSourceRot = meta.rotation !== 0 ? meta.rotation : unbakedRot;
       const effW = effectiveSourceRot === 90 || effectiveSourceRot === 270 ? meta.height : meta.width;
       const effH = effectiveSourceRot === 90 || effectiveSourceRot === 270 ? meta.width : meta.height;
-      const crop = computeCropBox(effW, effH, 0, input.ratio, input.cropOffsetX, input.cropOffsetY);
-      const cx = Math.floor(crop.x / 2) * 2;
-      const cy = Math.floor(crop.y / 2) * 2;
-      const cw = Math.max(2, Math.min(effW - cx, crop.evenWidth));
-      const ch = Math.max(2, Math.min(effH - cy, crop.evenHeight));
 
       // Check if we need Chrome HTML overlays (captions, graphics, CTAs, logo, handle, or end card).
       const hasBrandOverlay = Boolean(input.brand.logo || input.brand.handle);
@@ -443,28 +438,33 @@ export class FfmpegRenderer implements Renderer {
         });
       }
 
-      // Build Stage 1 intermediate concat video (cuts + crop + optional zoom + optional tail).
-      input.onProgress?.(55, "Cutting, reframing, and compositing video…");
+      // Build Stage 1 intermediate concat video using exact zoom/reframe sub-slices
+      // so hook zooms, emphasis zooms, and reframes inside a single long clip ALWAYS render!
+      input.onProgress?.(55, "Cutting, reframing, zooming, and compositing video…");
       const filterLines: string[] = [];
       const concatInputs: string[] = [];
+      const slices = buildRenderSlices(resolved.spans, resolved.resolvedEvents, {
+        cropOffsetX: input.cropOffsetX,
+        cropOffsetY: input.cropOffsetY,
+      });
 
-      for (let i = 0; i < resolved.spans.length; i++) {
-        const sp = resolved.spans[i]!;
-        const segFrom = Math.max(0, Math.min(meta.durationSec, sp.segment.from));
-        const segTo = Math.max(segFrom + 0.04, Math.min(meta.durationSec, sp.segment.to));
+      for (let i = 0; i < slices.length; i++) {
+        const sl = slices[i]!;
+        const segFrom = Math.max(0, Math.min(meta.durationSec, sl.srcFrom));
+        const segTo = Math.max(segFrom + 0.04, Math.min(meta.durationSec, sl.srcTo));
         const segDur = Math.max(0.04, segTo - segFrom);
         const s = segFrom.toFixed(4);
         const e = segTo.toFixed(4);
-        // Apply subtle zoom if a zoom event overlaps the middle of this segment.
-        const midOut = (sp.outStartSec + sp.outEndSec) / 2;
-        const zoomEv = resolved.resolvedEvents.find(
-          (r) => r.event.type === "zoom" && midOut >= r.outStartSec && midOut <= r.outEndSec,
-        );
-        const zoomScale = zoomEv?.event.type === "zoom" ? zoomEv.event.scale : 1;
-        const zw = Math.max(2, Math.floor((cw / zoomScale) / 2) * 2);
-        const zh = Math.max(2, Math.floor((ch / zoomScale) / 2) * 2);
-        const zx = cx + Math.floor((cw - zw) / 2);
-        const zy = cy + Math.floor((ch - zh) / 2);
+
+        const slCrop = computeCropBox(effW, effH, 0, input.ratio, sl.cropOffsetX, sl.cropOffsetY);
+        const scx = Math.floor(slCrop.x / 2) * 2;
+        const scy = Math.floor(slCrop.y / 2) * 2;
+        const scw = Math.max(2, Math.min(effW - scx, slCrop.evenWidth));
+        const sch = Math.max(2, Math.min(effH - scy, slCrop.evenHeight));
+        const zw = Math.max(2, Math.floor((scw / sl.zoomScale) / 2) * 2);
+        const zh = Math.max(2, Math.floor((sch / sl.zoomScale) / 2) * 2);
+        const zx = scx + Math.floor((scw - zw) / 2);
+        const zy = scy + Math.floor((sch - zh) / 2);
 
         filterLines.push(
           `[0:v]trim=start=${s}:end=${e},setpts=PTS-STARTPTS,${rotFilter}crop=${zw}:${zh}:${zx}:${zy},scale=${outW}:${outH}:flags=lanczos,setsar=1,fps=30,format=yuv420p[v${i}];`,
@@ -481,7 +481,7 @@ export class FfmpegRenderer implements Renderer {
         concatInputs.push(`[v${i}][a${i}]`);
       }
 
-      let count = resolved.spans.length;
+      let count = slices.length;
       if (endScreenSec > 0) {
         filterLines.push(
           `color=c=#1b1c1e:s=${outW}x${outH}:d=${endScreenSec.toFixed(3)}:r=30,format=yuv420p[vtail];`,
@@ -507,12 +507,27 @@ export class FfmpegRenderer implements Renderer {
       }
 
       if (input.musicPath && fs.existsSync(input.musicPath)) {
-        ffmpegInputs.push("-stream_loop", "-1", "-i", input.musicPath);
-        const vol = input.brand.musicVolume.toFixed(2);
-        filterLines.push(`;`);
-        filterLines.push(
-          `[${nextInputIdx}:a]atrim=duration=${totalDurationSec.toFixed(3)},volume=${vol},aformat=sample_rates=48000:channel_layouts=stereo[mus];[acat][mus]amix=inputs=2:duration=first:dropout_transition=2[amix]`,
+        const musicEv = resolved.resolvedEvents.find(
+          (r) => r.event.type === "music" && r.event.enabled,
         );
+        const musicVol =
+          musicEv?.event.type === "music" ? musicEv.event.volume : input.brand.musicVolume;
+        const shouldDuck =
+          musicEv?.event.type === "music" ? musicEv.event.duckUnderSpeech : true;
+
+        ffmpegInputs.push("-stream_loop", "-1", "-i", input.musicPath);
+        const vol = Math.max(0, Math.min(1, musicVol)).toFixed(2);
+        filterLines.push(`;`);
+        if (shouldDuck && meta.hasAudio) {
+          // Real sidechain ducking: music drops smoothly while voice speaks, lifts in pauses.
+          filterLines.push(
+            `[acat]asplit=2[voice_sc][voice_mix];[${nextInputIdx}:a]atrim=duration=${totalDurationSec.toFixed(3)},volume=${vol},aformat=sample_rates=48000:channel_layouts=stereo[mus_raw];[mus_raw][voice_sc]sidechaincompress=threshold=0.04:ratio=6:attack=40:release=350[mus_duck];[voice_mix][mus_duck]amix=inputs=2:duration=first:normalize=0:dropout_transition=2[amix]`,
+          );
+        } else {
+          filterLines.push(
+            `[${nextInputIdx}:a]atrim=duration=${totalDurationSec.toFixed(3)},volume=${vol},aformat=sample_rates=48000:channel_layouts=stereo[mus];[acat][mus]amix=inputs=2:duration=first:normalize=0:dropout_transition=2[amix]`,
+          );
+        }
         finalALabel = "[amix]";
         nextInputIdx += 1;
       }

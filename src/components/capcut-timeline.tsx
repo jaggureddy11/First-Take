@@ -26,10 +26,12 @@ export interface CapCutTimelineProps {
   onSeekOutput: (sec: number) => void;
   onSplitAtPlayhead: () => void;
   onToggleSegment: (segId: string) => void;
-  onTrimSegment: (segId: string, nextFrom: number, nextTo: number) => void;
+  onTrimSegment: (segId: string, nextFrom: number, nextTo: number, live?: boolean) => void;
   onMoveSegment: (segId: string, dir: -1 | 1) => void;
   onDeleteEvent: (eventId: string) => void;
-  onUpdateEventSpan: (eventId: string, nextFrom: number, nextTo: number) => void;
+  onUpdateEventSpan: (eventId: string, nextFrom: number, nextTo: number, live?: boolean) => void;
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
   onSetRatio: (ratio: AspectRatio) => void;
 }
 
@@ -71,6 +73,8 @@ export function CapCutTimeline({
   onMoveSegment,
   onDeleteEvent,
   onUpdateEventSpan,
+  onDragStart,
+  onDragEnd,
   onSetRatio,
 }: CapCutTimelineProps) {
   const [pxPerSec, setPxPerSec] = useState(44);
@@ -137,6 +141,7 @@ export function CapCutTimeline({
     e.stopPropagation();
     e.preventDefault();
     onSelect({ kind: "event", id: ev.id });
+    onDragStart?.();
 
     const startX = e.clientX;
     const origFrom = ev.anchor.from;
@@ -147,18 +152,19 @@ export function CapCutTimeline({
       const dt = (me.clientX - startX) / pxPerSec;
       if (mode === "move") {
         const nextFrom = Math.max(0, Math.min(Math.max(0, timelineDuration - origDur), origFrom + dt));
-        onUpdateEventSpan(ev.id, Number(nextFrom.toFixed(2)), Number((nextFrom + origDur).toFixed(2)));
+        onUpdateEventSpan(ev.id, Number(nextFrom.toFixed(2)), Number((nextFrom + origDur).toFixed(2)), true);
       } else if (mode === "left") {
         const nextFrom = Math.max(0, Math.min(origTo - 0.5, origFrom + dt));
-        onUpdateEventSpan(ev.id, Number(nextFrom.toFixed(2)), origTo);
+        onUpdateEventSpan(ev.id, Number(nextFrom.toFixed(2)), origTo, true);
       } else {
         const nextTo = Math.max(origFrom + 0.5, Math.min(timelineDuration, origTo + dt));
-        onUpdateEventSpan(ev.id, origFrom, Number(nextTo.toFixed(2)));
+        onUpdateEventSpan(ev.id, origFrom, Number(nextTo.toFixed(2)), true);
       }
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      onDragEnd?.();
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -172,6 +178,7 @@ export function CapCutTimeline({
     e.stopPropagation();
     e.preventDefault();
     onSelect({ kind: "segment", id: seg.id });
+    onDragStart?.();
     const startX = e.clientX;
     const origFrom = seg.from;
     const origTo = seg.to;
@@ -180,15 +187,16 @@ export function CapCutTimeline({
       const dt = (me.clientX - startX) / pxPerSec;
       if (side === "left") {
         const nextFrom = Math.max(0, Math.min(origTo - 0.2, origFrom + dt));
-        onTrimSegment(seg.id, Number(nextFrom.toFixed(2)), origTo);
+        onTrimSegment(seg.id, Number(nextFrom.toFixed(2)), origTo, true);
       } else {
         const nextTo = Math.max(origFrom + 0.2, Math.min(sourceDurationSec, origTo + dt));
-        onTrimSegment(seg.id, origFrom, Number(nextTo.toFixed(2)));
+        onTrimSegment(seg.id, origFrom, Number(nextTo.toFixed(2)), true);
       }
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      onDragEnd?.();
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);

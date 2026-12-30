@@ -7,9 +7,14 @@ import {
   sanitizeWhisperWords,
   transliterateWordToRoman,
 } from "@/lib/captions/telugu-to-roman";
-import { applyTranscriptHeuristics, roundSec } from "@/lib/edl";
+import { applyTranscriptHeuristics, mergePauses, roundSec } from "@/lib/edl";
 import type { TranscribeOptions, Transcriber } from "@/lib/providers/transcriber";
-import { LANGUAGE_OPTIONS, type Transcript, type TranscriptWord } from "@/lib/schemas/transcript";
+import {
+  LANGUAGE_OPTIONS,
+  type Transcript,
+  type TranscriptPause,
+  type TranscriptWord,
+} from "@/lib/schemas/transcript";
 import { DATA_ROOT, MODELS_DIR } from "@/lib/server/project-store";
 import { findExecutable, WHISPER_MODELS } from "@/lib/server/tools";
 
@@ -178,6 +183,73 @@ function parseWhisperWords(json: WhisperJsonOutput): TranscriptWord[] {
   return words;
 }
 
+/**
+ * Runs real FFmpeg acoustic silence detection on the normalized 16 kHz WAV,
+ * keeping 0.12 s speech padding on both ends so consonants are never clipped.
+ */
+async function detectAcousticPauses(
+  wavPath: string,
+  audioDurationSec: number,
+  signal?: AbortSignal,
+): Promise<TranscriptPause[]> {
+  try {
+    const { stderr } = await runCommandWithAbort(
+      "ffmpeg",
+      [
+        "-hide_banner",
+        "-i",
+        wavPath,
+        "-af",
+        "silencedetect=noise=-32dB:d=0.45",
+        "-f",
+        "null",
+        "-",
+      ],
+      signal,
+    );
+    const pauses: TranscriptPause[] = [];
+    let pendingStart: number | null = null;
+    const pad = 0.12;
+    for (const line of stderr.split("\n")) {
+      const sm = /silence_start:\s*([0-9.]+)/.exec(line);
+      if (sm) {
+        pendingStart = Number(sm[1]);
+        continue;
+      }
+      const em = /silence_end:\s*([0-9.]+)/.exec(line);
+      if (em && pendingStart !== null) {
+        const end = Number(em[1]);
+        const s = Math.max(0, pendingStart + pad);
+        const e = Math.min(audioDurationSec, end - pad);
+        if (e - s >= 0.25) {
+          pauses.push({
+            id: `ap-${pauses.length + 1}`,
+            startSec: roundSec(s),
+            endSec: roundSec(e),
+            durationSec: roundSec(e - s),
+          });
+        }
+        pendingStart = null;
+      }
+    }
+    if (pendingStart !== null) {
+      const s = Math.max(0, pendingStart + pad);
+      const e = audioDurationSec;
+      if (e - s >= 0.25) {
+        pauses.push({
+          id: `ap-${pauses.length + 1}`,
+          startSec: roundSec(s),
+          endSec: roundSec(e),
+          durationSec: roundSec(e - s),
+        });
+      }
+    }
+    return pauses;
+  } catch {
+    return [];
+  }
+}
+
 export class WhisperCppTranscriber implements Transcriber {
   readonly id = "whisper-cpp";
 
@@ -295,7 +367,10 @@ export class WhisperCppTranscriber implements Transcriber {
       const dict = readCustomDictionary();
       words = applyCustomDictionary(words, dict);
 
-      const transcript: Transcript = applyTranscriptHeuristics({
+      // Detect real acoustic pauses on the normalized audio in parallel-ready step.
+      const acousticPauses = await detectAcousticPauses(wavPath, audioDurationSec, options.signal);
+
+      const baseTranscript: Transcript = applyTranscriptHeuristics({
         version: 1,
         language: options.language,
         detectedLanguage: parsed.result?.language ?? null,
@@ -309,6 +384,10 @@ export class WhisperCppTranscriber implements Transcriber {
         pauses: [],
         repeats: [],
       });
+      const transcript: Transcript = {
+        ...baseTranscript,
+        pauses: mergePauses(baseTranscript.pauses, acousticPauses),
+      };
 
       options.onProgress?.(100, "Captions ready.");
       return transcript;

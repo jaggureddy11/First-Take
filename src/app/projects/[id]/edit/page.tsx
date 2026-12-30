@@ -54,6 +54,8 @@ export default function EditPage() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const lastSavedRef = useRef<{ transcript: Transcript | null; edl: Edl } | null>(null);
+  const dragSnapshotRef = useRef<{ transcript: Transcript | null; edl: Edl } | null>(null);
+  const latestEdlRef = useRef<Edl | null>(null);
 
   const [project, setProject] = useState<Project | null>(null);
   const [transcript, setTranscript] = useState<Transcript | null>(null);
@@ -189,6 +191,30 @@ export default function EditPage() {
     },
     [edl, scheduleSave, transcript],
   );
+
+  const beginDrag = useCallback(() => {
+    if (edl && !dragSnapshotRef.current) {
+      dragSnapshotRef.current = { transcript, edl };
+      latestEdlRef.current = edl;
+    }
+  }, [edl, transcript]);
+
+  const updateLive = useCallback((nextEdl: Edl) => {
+    latestEdlRef.current = nextEdl;
+    setEdl(nextEdl);
+  }, []);
+
+  const endDrag = useCallback(() => {
+    const snap = dragSnapshotRef.current;
+    const finalEdl = latestEdlRef.current;
+    dragSnapshotRef.current = null;
+    latestEdlRef.current = null;
+    if (snap && finalEdl) {
+      setHistory((h) => [...h.slice(-39), snap]);
+      setFuture([]);
+      scheduleSave(transcript, finalEdl);
+    }
+  }, [scheduleSave, transcript]);
 
   const handleUndo = () => {
     if (history.length === 0 || !edl) return;
@@ -693,12 +719,14 @@ export default function EditPage() {
     commitChange(transcript, { ...edl, segments: nextSegs });
   };
 
-  const trimSegment = (segId: string, nextFrom: number, nextTo: number) => {
+  const trimSegment = (segId: string, nextFrom: number, nextTo: number, live = false) => {
     if (!edl) return;
     const nextSegs = edl.segments.map((s) =>
       s.id === segId ? { ...s, from: nextFrom, to: nextTo } : s,
     );
-    commitChange(transcript, { ...edl, segments: nextSegs });
+    const nextEdl = { ...edl, segments: nextSegs };
+    if (live) updateLive(nextEdl);
+    else commitChange(transcript, nextEdl);
   };
 
   const moveSegment = (segId: string, dir: -1 | 1) => {
@@ -712,12 +740,21 @@ export default function EditPage() {
     commitChange(transcript, { ...edl, segments: next });
   };
 
-  const updateEventSpan = (eventId: string, nextFrom: number, nextTo: number) => {
-    updateEvent(eventId, (cur) =>
-      cur.type !== "zoom" && cur.type !== "reframe" && cur.anchor.kind === "program_span"
-        ? { ...cur, anchor: { kind: "program_span", from: nextFrom, to: nextTo } }
-        : cur,
-    );
+  const updateEventSpan = (eventId: string, nextFrom: number, nextTo: number, live = false) => {
+    if (!edl) return;
+    const nextEdl = {
+      ...edl,
+      events: edl.events.map((cur) =>
+        cur.id === eventId &&
+        cur.type !== "zoom" &&
+        cur.type !== "reframe" &&
+        cur.anchor.kind === "program_span"
+          ? { ...cur, anchor: { kind: "program_span" as const, from: nextFrom, to: nextTo } }
+          : cur,
+      ),
+    };
+    if (live) updateLive(nextEdl);
+    else commitChange(transcript, nextEdl);
   };
 
   // CapCut-style keyboard shortcuts (ignored while typing in inputs/textareas/selects)
@@ -827,14 +864,33 @@ export default function EditPage() {
   const srcW = project.sourceMedia.width;
   const srcH = project.sourceMedia.height;
   const previewRot = project.framing.rotationDeg;
-  const crop = computeCropBox(
-    srcW,
-    srcH,
-    previewRot,
-    edl.ratio,
-    project.framing.cropOffsetX,
-    project.framing.cropOffsetY,
+
+  // Match export exactly: apply active zoom & reframe events at the current playhead time.
+  const activeZoomEvent = resolved.resolvedEvents.find(
+    (r) =>
+      r.event.enabled &&
+      r.event.type === "zoom" &&
+      outputTime >= r.outStartSec &&
+      outputTime < r.outEndSec,
   );
+  const activeReframeEvent = resolved.resolvedEvents.find(
+    (r) =>
+      r.event.enabled &&
+      r.event.type === "reframe" &&
+      outputTime >= r.outStartSec &&
+      outputTime < r.outEndSec,
+  );
+  const activeZoomScale = activeZoomEvent?.event.type === "zoom" ? activeZoomEvent.event.scale : 1;
+  const activeCropX =
+    activeReframeEvent?.event.type === "reframe"
+      ? activeReframeEvent.event.cropOffsetX
+      : project.framing.cropOffsetX;
+  const activeCropY =
+    activeReframeEvent?.event.type === "reframe"
+      ? activeReframeEvent.event.cropOffsetY
+      : project.framing.cropOffsetY;
+
+  const crop = computeCropBox(srcW, srcH, previewRot, edl.ratio, activeCropX, activeCropY);
   const scale = frameW > 0 && crop.width > 0 ? frameW / crop.width : 1;
   const cx = crop.x + crop.width / 2 - crop.effectiveWidth / 2;
   const cy = crop.y + crop.height / 2 - crop.effectiveHeight / 2;
@@ -1178,8 +1234,14 @@ export default function EditPage() {
                 <video
                   ref={videoRef}
                   src={`/api/projects/${id}/media`}
-                  preload="metadata"
+                  preload="auto"
                   playsInline
+                  onLoadedMetadata={(e) => {
+                    // Ensure Chromium paints frame 0 instead of staying black before first seek.
+                    if (e.currentTarget.currentTime === 0) {
+                      e.currentTarget.currentTime = 0.01;
+                    }
+                  }}
                   style={{
                     position: "absolute",
                     left: "50%",
@@ -1188,7 +1250,7 @@ export default function EditPage() {
                     height: `${srcH * scale}px`,
                     maxWidth: "none",
                     maxHeight: "none",
-                    transform: `translate(-50%, -50%) translate(${-cx * scale}px, ${-cy * scale}px) rotate(${previewRot}deg)`,
+                    transform: `translate(-50%, -50%) translate(${-cx * scale}px, ${-cy * scale}px) scale(${activeZoomScale}) rotate(${previewRot}deg)`,
                   }}
                   className="pointer-events-none"
                 />
@@ -1394,6 +1456,8 @@ export default function EditPage() {
               onMoveSegment={moveSegment}
               onDeleteEvent={removeEvent}
               onUpdateEventSpan={updateEventSpan}
+              onDragStart={beginDrag}
+              onDragEnd={endDrag}
               onSetRatio={setRatio}
             />
           </main>

@@ -24,7 +24,7 @@ function pickRecorderMimeType(): { mimeType: string; filename: string } {
 export async function startMediaRecorderCapture(
   options: StartCaptureOptions,
 ): Promise<CaptureSessionHandle> {
-  const { sessionId, stream, callbacks } = options;
+  const { sessionId, stream, framing, callbacks } = options;
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     throw new Error("No active video track found on stream");
@@ -50,6 +50,7 @@ export async function startMediaRecorderCapture(
       sampleRate: aSettings?.sampleRate ?? (audioTrack ? 48_000 : null),
       channels: aSettings?.channelCount ?? (audioTrack ? 1 : null),
     },
+    ...(framing ? { framing } : {}),
   });
 
   const recorder = new MediaRecorder(stream, { mimeType });

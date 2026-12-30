@@ -26,7 +26,7 @@ function getUsedHeapBytes(): number | null {
 export async function startWebCodecsCapture(
   options: StartCaptureOptions,
 ): Promise<CaptureSessionHandle> {
-  const { sessionId, stream, capabilities, avcProfile = "high", callbacks } = options;
+  const { sessionId, stream, capabilities, avcProfile = "high", framing, callbacks } = options;
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     throw new Error("No active video track found on stream");
@@ -169,6 +169,7 @@ export async function startWebCodecsCapture(
     channels,
     audioCodec,
     avcProfile,
+    ...(framing ? { framing } : {}),
   };
 
   const transfers: Transferable[] = [videoProcessor.readable];

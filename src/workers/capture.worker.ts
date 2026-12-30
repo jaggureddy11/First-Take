@@ -11,6 +11,7 @@ import {
 } from "mediabunny";
 import type { AvcProfileId } from "@/lib/capture/types";
 import { APP_CONFIG } from "@/lib/config/app";
+import type { Framing } from "@/lib/framing";
 import {
   createClockAnchor,
   normalizeAudioTimestampUs,
@@ -33,6 +34,7 @@ export interface CaptureWorkerStartMessage {
   channels: number | null;
   audioCodec: AudioCodec | null;
   avcProfile?: AvcProfileId;
+  framing?: Framing;
 }
 
 export interface CaptureWorkerStopMessage {
@@ -211,6 +213,7 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
     endReason: null,
     endedTrackKind: null,
     endedTrackLabel: null,
+    ...(msg.framing ? { framing: msg.framing } : {}),
   };
   await persistManifest(sessionDir, manifest);
 
@@ -284,7 +287,12 @@ async function runSession(msg: CaptureWorkerStartMessage): Promise<void> {
   const output = new Output({ format, target });
 
   const videoSource = new EncodedVideoPacketSource("avc");
-  output.addVideoTrack(videoSource, { frameRate: msg.frameRate });
+  // Store track rotation in the MP4 tkhd matrix so vertically mounted webcams
+  // play upright in Chrome, QuickTime, and FFmpeg with zero re-encoding.
+  output.addVideoTrack(videoSource, {
+    frameRate: msg.frameRate,
+    rotation: msg.framing?.rotationDeg ?? 0,
+  });
 
   const expectAudio = Boolean(msg.audioReadable && msg.audioCodec);
   let audioSource: EncodedAudioPacketSource | null = null;

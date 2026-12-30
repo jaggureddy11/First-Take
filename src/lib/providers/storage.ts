@@ -1,3 +1,4 @@
+import type { Framing } from "@/lib/framing";
 import type {
   MediaFileMeta,
   PipelineId,
@@ -27,6 +28,7 @@ export interface StartSessionInput {
   sessionId: string;
   pipeline: PipelineId;
   file: MediaFileMeta;
+  framing?: Framing;
 }
 
 export interface FlushMetadata {
@@ -61,5 +63,6 @@ export interface Storage {
   listSessions(): Promise<RecoverableSessionSummary[]>;
   readSessionFile(sessionId: string): Promise<{ blob: Blob; manifest: RecordingSessionManifest }>;
   recoverSession(sessionId: string): Promise<RecoverableSessionSummary>;
+  updateFraming(sessionId: string, framing: Framing): Promise<RecordingSessionManifest>;
   deleteSession(sessionId: string): Promise<void>;
 }

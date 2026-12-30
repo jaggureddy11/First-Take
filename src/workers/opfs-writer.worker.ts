@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import { APP_CONFIG } from "@/lib/config/app";
+import type { Framing } from "@/lib/framing";
 import { scanFragmentedMp4 } from "@/lib/mp4-recovery";
 import {
   RecordingSessionManifestSchema,
@@ -28,6 +29,7 @@ export type OpfsWorkerRequest =
   | { id: number; op: "finalize"; sessionId: string; payload: FinalizeSessionInput }
   | { id: number; op: "list" }
   | { id: number; op: "recover"; sessionId: string }
+  | { id: number; op: "updateFraming"; sessionId: string; framing: Framing }
   | { id: number; op: "read"; sessionId: string }
   | { id: number; op: "delete"; sessionId: string };
 
@@ -178,6 +180,7 @@ async function handleCreate(payload: StartSessionInput): Promise<void> {
     endReason: null,
     endedTrackKind: null,
     endedTrackLabel: null,
+    ...(payload.framing ? { framing: payload.framing } : {}),
   };
 
   await persistManifest(dir, manifest);
@@ -342,6 +345,26 @@ async function handleRecover(
   };
 }
 
+async function handleUpdateFraming(
+  sessionId: string,
+  framing: Framing,
+): Promise<RecordingSessionManifest> {
+  const root = await getRootDir();
+  const dir = await root.getDirectoryHandle(sessionId);
+  const manifest = await loadLatestManifest(dir);
+  if (!manifest) {
+    throw new Error(`No manifest found for session ${sessionId}`);
+  }
+  const updated: RecordingSessionManifest = {
+    ...manifest,
+    updatedAtIso: new Date().toISOString(),
+    sequence: manifest.sequence + 1,
+    framing,
+  };
+  await persistManifest(dir, updated);
+  return updated;
+}
+
 async function handleRead(
   sessionId: string,
 ): Promise<{ blob: Blob; manifest: RecordingSessionManifest }> {
@@ -394,6 +417,9 @@ self.onmessage = async (event: MessageEvent<OpfsWorkerRequest>) => {
         break;
       case "recover":
         result = await handleRecover(msg.sessionId);
+        break;
+      case "updateFraming":
+        result = await handleUpdateFraming(msg.sessionId, msg.framing);
         break;
       case "read":
         result = await handleRead(msg.sessionId);

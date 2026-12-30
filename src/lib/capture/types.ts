@@ -1,3 +1,4 @@
+import type { Framing } from "@/lib/framing";
 import type {
   CaptureCapabilities,
   PipelineId,
@@ -33,6 +34,7 @@ export interface StartCaptureOptions {
   stream: MediaStream;
   capabilities: CaptureCapabilities;
   avcProfile?: AvcProfileId;
+  framing?: Framing;
   callbacks: CaptureCallbacks;
 }
 

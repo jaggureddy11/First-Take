@@ -6,6 +6,7 @@ import type {
   Storage,
   StorageBudget,
 } from "@/lib/providers/storage";
+import type { Framing } from "@/lib/framing";
 import type { RecordingSessionManifest } from "@/lib/schemas/recording";
 import type {
   OpfsWorkerRequest,
@@ -154,6 +155,10 @@ export class OpfsStorage implements Storage {
 
   async recoverSession(sessionId: string): Promise<RecoverableSessionSummary> {
     return this.call<RecoverableSessionSummary>({ op: "recover", sessionId });
+  }
+
+  async updateFraming(sessionId: string, framing: Framing): Promise<RecordingSessionManifest> {
+    return this.call<RecordingSessionManifest>({ op: "updateFraming", sessionId, framing });
   }
 
   async deleteSession(sessionId: string): Promise<void> {

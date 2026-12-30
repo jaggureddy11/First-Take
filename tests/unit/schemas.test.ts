@@ -34,6 +34,59 @@ describe("recording schemas", () => {
       endedTrackLabel: null,
     });
     expect(parsed.version).toBe(1);
+    expect(parsed.framing).toBeUndefined();
+  });
+
+  it("validates optional normalized framing and rejects pixel/out-of-range offsets", () => {
+    const base = {
+      version: 1 as const,
+      sessionId: "take-002",
+      pipeline: "webcodecs-mediabunny" as const,
+      status: "finalized" as const,
+      createdAtIso: "2026-12-30T03:00:00.000Z",
+      updatedAtIso: "2026-12-30T03:01:00.000Z",
+      sequence: 60,
+      file: {
+        filename: "media.mp4",
+        mimeType: "video/mp4",
+        videoCodec: "avc",
+        audioCodec: "aac",
+        width: 1280,
+        height: 720,
+        frameRate: 30,
+        sampleRate: 48_000,
+        channels: 1,
+      },
+      flushedBytes: 1_048_576,
+      flushedFragments: 60,
+      durationMs: 60_000,
+      droppedFrames: 0,
+      endReason: "user_stopped" as const,
+      endedTrackKind: null,
+      endedTrackLabel: null,
+    };
+    const valid = RecordingSessionManifestSchema.parse({
+      ...base,
+      framing: {
+        aspectRatio: "9:16",
+        cropOffsetX: 0.35,
+        cropOffsetY: 0.5,
+        rotationDeg: 90,
+      },
+    });
+    expect(valid.framing?.aspectRatio).toBe("9:16");
+    expect(valid.framing?.rotationDeg).toBe(90);
+
+    const invalid = RecordingSessionManifestSchema.safeParse({
+      ...base,
+      framing: {
+        aspectRatio: "9:16",
+        cropOffsetX: 405, // pixels rejected — must be 0..1 normalized
+        cropOffsetY: 0.5,
+        rotationDeg: 0,
+      },
+    });
+    expect(invalid.success).toBe(false);
   });
 
   it("rejects corrupt or invalid manifest payloads", () => {

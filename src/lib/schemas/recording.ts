@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FramingSchema } from "@/lib/framing";
 
 export const PipelineIdSchema = z.enum(["webcodecs-mediabunny", "mediarecorder"]);
 export type PipelineId = z.infer<typeof PipelineIdSchema>;
@@ -49,6 +50,7 @@ export const RecordingSessionManifestSchema = z.object({
   endReason: TrackEndReasonSchema.nullable(),
   endedTrackKind: z.enum(["video", "audio"]).nullable(),
   endedTrackLabel: z.string().nullable(),
+  framing: FramingSchema.optional(),
 });
 export type RecordingSessionManifest = z.infer<typeof RecordingSessionManifestSchema>;
 

@@ -30,7 +30,7 @@
 | **License gate & build** | Zero banned packages, zero `gsap`, `sharp` excluded | `pnpm typecheck`, `vitest` (`16/16`), `check:licenses` (`79` pkgs, `BlueOak-1.0.0` allowed), `next build` (`sharp` and `@img/sharp-*` absent). | **PASS** |
 
 ## Known Gaps / Follow-ups
+- **OPEN RELEASE GAP — `5:00` and `9:50` measured sync check:** No physical clap/snap was recorded at `5:00` or `9:50` on the 10-minute take (creator confirmed end-to-end sync visually and by ear). Before any public release, run a long take with sharp in-frame claps at `0:10`, `5:00`, and `9:50` (and refreshed tab JSON capturing `rVfcTotal`/`tabHiddenDuringTake`) to verify `< 100 ms` at all three markers numerically.
 - **Clap #2 in 1-min dry run (`1.2589` after 800 Hz high-pass):** Loud close clap approached full scale — informs Phase 1 setup coach clipping warning.
 - **`MediaRecorder` fallback:** Tested in headless Chrome (`30.01 fps` native MP4 on `y4m` fixture); cannot inject `tkhd` rotation metadata in Phase 1.
 - **`sync_10s.y4m` Chrome 159 fake-capture quirk:** Headless `--use-file-for-fake-video-capture` froze at frame 5 under `MediaStreamTrackProcessor` + `VideoEncoder`; real FaceTime HD camera and built-in fake camera ran at 100% nominal FPS.
-- **No physical clap/snap at `5:00`/`9:50` on the 10-min take:** Re-verify measured 3-point claps whenever convenient (and in Phase 1's 2-minute `9:16` stress test).

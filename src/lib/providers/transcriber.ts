@@ -1,0 +1,17 @@
+import type { CaptionLanguage, Transcript } from "@/lib/schemas/transcript";
+
+export type TranscriberTier = "draft" | "accurate";
+
+export interface TranscribeOptions {
+  audioPath: string;
+  language: CaptionLanguage;
+  tier: TranscriberTier;
+  customWords?: string[];
+  signal?: AbortSignal;
+  onProgress?: (percent: number, message: string) => void;
+}
+
+export interface Transcriber {
+  readonly id: string;
+  transcribe(options: TranscribeOptions): Promise<Transcript>;
+}

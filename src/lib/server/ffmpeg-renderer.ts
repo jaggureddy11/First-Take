@@ -1,0 +1,676 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { buildCaptionCues, formatSrt, resolveEdlEvents, roundSec } from "@/lib/edl";
+import { buildStandaloneOverlayDocument, escapeHtml } from "@/lib/composition/templates";
+import { computeCropBox, EXPORT_TARGETS } from "@/lib/framing";
+import type { Renderer, RenderExportInput } from "@/lib/providers/renderer";
+import type { ExportRecord } from "@/lib/schemas/project";
+import { resolveSafeAssetPath } from "@/lib/server/project-store";
+import { findChromeExecutable } from "@/lib/server/tools";
+
+function runProc(
+  cmd: string,
+  args: string[],
+  signal?: AbortSignal,
+  onStderr?: (text: string) => void,
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args);
+    let stdout = "";
+    let stderr = "";
+    const onAbort = () => {
+      child.kill("SIGTERM");
+      reject(new Error("Export cancelled"));
+    };
+    if (signal) {
+      if (signal.aborted) {
+        child.kill("SIGTERM");
+        reject(new Error("Export cancelled"));
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    child.stdout.on("data", (d) => {
+      stdout += String(d);
+    });
+    child.stderr.on("data", (d) => {
+      const s = String(d);
+      stderr += s;
+      onStderr?.(s);
+    });
+    child.on("error", (err) => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      signal?.removeEventListener("abort", onAbort);
+      if (code === 0) resolve({ stdout, stderr });
+      else reject(new Error(`${path.basename(cmd)} failed (${code}): ${stderr.slice(-600)}`));
+    });
+  });
+}
+
+async function probeSourceMeta(filePath: string): Promise<{
+  width: number;
+  height: number;
+  rotation: 0 | 90 | 180 | 270;
+  hasAudio: boolean;
+  durationSec: number;
+}> {
+  const { stdout } = await runProc("ffprobe", [
+    "-v",
+    "error",
+    "-show_format",
+    "-show_streams",
+    "-of",
+    "json",
+    filePath,
+  ]);
+  const data = JSON.parse(stdout) as {
+    format?: { duration?: string };
+    streams?: Array<{
+      codec_type?: string;
+      width?: number;
+      height?: number;
+      duration?: string;
+      side_data_list?: Array<{ rotation?: number }>;
+      tags?: { rotate?: string };
+    }>;
+  };
+  const v = data.streams?.find((s) => s.codec_type === "video");
+  const a = data.streams?.find((s) => s.codec_type === "audio");
+  const rawRot =
+    v?.side_data_list?.find((d) => typeof d.rotation === "number")?.rotation ??
+    (v?.tags?.rotate ? Number(v.tags.rotate) : 0);
+  const normRot = (((Math.round(rawRot) % 360) + 360) % 360) as 0 | 90 | 180 | 270;
+  const dur = Number(data.format?.duration || v?.duration || a?.duration || 0);
+  return {
+    width: v?.width ?? 1280,
+    height: v?.height ?? 720,
+    rotation: normRot === 90 || normRot === 180 || normRot === 270 ? normRot : 0,
+    hasAudio: Boolean(a),
+    durationSec: Math.max(0.1, dur),
+  };
+}
+
+function fileToDataUrl(filePath: string): string | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const ext = path.extname(filePath).toLowerCase();
+    const mime =
+      ext === ".png"
+        ? "image/png"
+        : ext === ".svg"
+          ? "image/svg+xml"
+          : ext === ".webp"
+            ? "image/webp"
+            : ext === ".jpg" || ext === ".jpeg"
+              ? "image/jpeg"
+              : "application/octet-stream";
+    return `data:${mime};base64,${fs.readFileSync(filePath).toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Loads local OFL-1.1 woff2 font CSS inline so headless Chrome renders identical fonts offline. */
+function buildInlineFontCss(): string {
+  const specs = [
+    { pkg: "@fontsource/instrument-sans", family: "Instrument Sans", weight: 400, file: "instrument-sans-latin-400-normal.woff2" },
+    { pkg: "@fontsource/instrument-sans", family: "Instrument Sans", weight: 600, file: "instrument-sans-latin-600-normal.woff2" },
+    { pkg: "@fontsource/instrument-sans", family: "Instrument Sans", weight: 700, file: "instrument-sans-latin-700-normal.woff2" },
+    { pkg: "@fontsource/noto-sans-devanagari", family: "Noto Sans Devanagari", weight: 600, file: "noto-sans-devanagari-devanagari-600-normal.woff2" },
+    { pkg: "@fontsource/noto-sans-kannada", family: "Noto Sans Kannada", weight: 600, file: "noto-sans-kannada-kannada-600-normal.woff2" },
+    { pkg: "@fontsource/noto-sans-telugu", family: "Noto Sans Telugu", weight: 600, file: "noto-sans-telugu-telugu-600-normal.woff2" },
+    { pkg: "@fontsource/noto-sans-tamil", family: "Noto Sans Tamil", weight: 600, file: "noto-sans-tamil-tamil-600-normal.woff2" },
+  ];
+  const rules: string[] = [];
+  for (const s of specs) {
+    const p = path.join(process.cwd(), "node_modules", s.pkg, "files", s.file);
+    if (!fs.existsSync(p)) continue;
+    const b64 = fs.readFileSync(p).toString("base64");
+    rules.push(
+      `@font-face{font-family:"${s.family}";font-style:normal;font-weight:${s.weight};src:url(data:font/woff2;base64,${b64}) format("woff2");}`,
+    );
+  }
+  return rules.join("\n");
+}
+
+/**
+ * Renders transparent overlay PNG frames through a single headless Chrome CDP session
+ * using the exact same HTML/CSS composition generator as live preview.
+ */
+async function renderOverlayConcatScript(params: {
+  tmpDir: string;
+  width: number;
+  height: number;
+  totalDurationSec: number;
+  breakpoints: number[];
+  renderHtml: (timeSec: number) => string;
+  signal?: AbortSignal;
+  onProgress?: (pct: number, stage: string) => void;
+}): Promise<string | null> {
+  const chromePath = findChromeExecutable();
+  if (!chromePath) return null;
+
+  const { tmpDir, width, height, totalDurationSec, breakpoints, renderHtml, signal, onProgress } = params;
+  const intervals: Array<{ start: number; end: number; mid: number }> = [];
+  for (let i = 0; i < breakpoints.length - 1; i++) {
+    const s = breakpoints[i]!;
+    const e = breakpoints[i + 1]!;
+    if (e - s >= 0.04) {
+      intervals.push({ start: s, end: e, mid: s + (e - s) / 2 });
+    }
+  }
+  if (intervals.length === 0) return null;
+
+  const port = 9450 + Math.floor(Math.random() * 400);
+  const profileDir = path.join(tmpDir, "chrome-prof");
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  const chrome = spawn(
+    chromePath,
+    [
+      "--headless=new",
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profileDir}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-gpu-sandbox",
+      "--hide-scrollbars",
+      `--window-size=${width},${height}`,
+      "about:blank",
+    ],
+    { stdio: "ignore" },
+  );
+
+  const onAbort = () => {
+    chrome.kill("SIGTERM");
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
+  let ws: WebSocket | null = null;
+  try {
+    let pageUrl: string | null = null;
+    for (let i = 0; i < 40; i++) {
+      if (signal?.aborted) throw new Error("Export cancelled");
+      try {
+        const resp = await fetch(`http://127.0.0.1:${port}/json/list`);
+        const list = (await resp.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+        const target = list.find((t) => t.type === "page");
+        if (target?.webSocketDebuggerUrl) {
+          pageUrl = target.webSocketDebuggerUrl;
+          break;
+        }
+      } catch {
+        // Wait for CDP startup
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (!pageUrl) {
+      throw new Error("Could not connect to headless Chrome for overlay rendering.");
+    }
+
+    ws = new WebSocket(pageUrl);
+    await new Promise<void>((res, rej) => {
+      ws!.onopen = () => res();
+      ws!.onerror = () => rej(new Error("Chrome CDP socket failed"));
+    });
+
+    let nextId = 0;
+    const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(String(event.data)) as { id?: number; result?: Record<string, unknown>; error?: unknown };
+      if (msg.id && pending.has(msg.id)) {
+        const p = pending.get(msg.id)!;
+        pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(JSON.stringify(msg.error)));
+        else p.resolve(msg.result ?? {});
+      }
+    };
+    const send = (method: string, methodParams: Record<string, unknown> = {}) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const id = ++nextId;
+        pending.set(id, { resolve, reject });
+        ws!.send(JSON.stringify({ id, method, params: methodParams }));
+      });
+
+    await send("Page.enable");
+    await send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await send("Emulation.setDefaultBackgroundColorOverride", {
+      color: { r: 0, g: 0, b: 0, a: 0 },
+    });
+
+    const frameTree = await send("Page.getFrameTree");
+    const frameId = ((frameTree.frameTree as { frame?: { id?: string } })?.frame?.id) ?? "";
+
+    const lines: string[] = ["ffconcat version 1.0"];
+    let lastPng = "";
+    const ovDir = path.join(tmpDir, "overlays");
+    fs.mkdirSync(ovDir, { recursive: true });
+
+    for (let i = 0; i < intervals.length; i++) {
+      if (signal?.aborted) throw new Error("Export cancelled");
+      const iv = intervals[i]!;
+      const html = renderHtml(iv.mid);
+      const htmlPath = path.join(ovDir, `ov-${String(i).padStart(4, "0")}.html`);
+      const pngPath = path.join(ovDir, `ov-${String(i).padStart(4, "0")}.png`);
+      fs.writeFileSync(htmlPath, html, "utf8");
+
+      if (frameId) {
+        await send("Page.setDocumentContent", { frameId, html });
+      }
+      const shot = await send("Page.captureScreenshot", {
+        format: "png",
+        fromSurface: true,
+        clip: { x: 0, y: 0, width, height, scale: 1 },
+      });
+      const buf = Buffer.from(String(shot.data || ""), "base64");
+      fs.writeFileSync(pngPath, buf);
+      lastPng = pngPath;
+
+      lines.push(`file '${pngPath.replaceAll("'", "'\\''")}'`);
+      lines.push(`duration ${(iv.end - iv.start).toFixed(4)}`);
+
+      if (i === 0 || (i + 1) % 5 === 0 || i === intervals.length - 1) {
+        const pct = 15 + Math.round(((i + 1) / intervals.length) * 35);
+        onProgress?.(pct, `Rendering overlays (${i + 1}/${intervals.length})…`);
+      }
+    }
+
+    if (lastPng && totalDurationSec > 0) {
+      // FFmpeg concat demuxer requires repeating the final image filename.
+      lines.push(`file '${lastPng.replaceAll("'", "'\\''")}'`);
+    }
+
+    const concatPath = path.join(tmpDir, "overlays.ffconcat");
+    fs.writeFileSync(concatPath, lines.join("\n") + "\n", "utf8");
+    return concatPath;
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    try {
+      ws?.close();
+    } catch {
+      // Ignore close errors
+    }
+    chrome.kill("SIGTERM");
+  }
+}
+
+export class FfmpegRenderer implements Renderer {
+  readonly id = "hyperframes-html-ffmpeg";
+
+  async render(input: RenderExportInput): Promise<ExportRecord> {
+    const startMs = Date.now();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "firsttake-export-"));
+    const exportId = `exp-${crypto.randomBytes(4).toString("hex")}`;
+    const mp4Filename = `${exportId}-${input.ratio.replace(":", "x")}.mp4`;
+    const mp4Path = path.join(input.outputDir, mp4Filename);
+    fs.mkdirSync(input.outputDir, { recursive: true });
+
+    try {
+      input.onProgress?.(2, "Inspecting source recording…");
+      const meta = await probeSourceMeta(input.sourcePath);
+      const target = EXPORT_TARGETS[input.ratio];
+      const outW = target.width;
+      const outH = target.height;
+
+      const resolved = resolveEdlEvents(input.edl, input.transcript?.words ?? []);
+      const cues = buildCaptionCues(resolved.mappedWords, input.ratio);
+      const endScreenSec =
+        input.edl.youtubeEndScreenSec > 0 ? Math.min(20, input.edl.youtubeEndScreenSec) : 0;
+      const totalDurationSec = roundSec(resolved.totalDurationSec + endScreenSec);
+
+      if (resolved.spans.length === 0) {
+        throw new Error("All video segments are cut. Enable at least one segment before exporting.");
+      }
+
+      // Apply unbaked sourceRotationDeg when container tkhd has no rotation metadata.
+      const unbakedRot: 0 | 90 | 180 | 270 = meta.rotation === 0 ? input.sourceRotationDeg : 0;
+      const rotFilter =
+        unbakedRot === 90
+          ? "transpose=1,"
+          : unbakedRot === 270
+            ? "transpose=2,"
+            : unbakedRot === 180
+              ? "transpose=2,transpose=2,"
+              : "";
+      const effectiveSourceRot = meta.rotation !== 0 ? meta.rotation : unbakedRot;
+      const effW = effectiveSourceRot === 90 || effectiveSourceRot === 270 ? meta.height : meta.width;
+      const effH = effectiveSourceRot === 90 || effectiveSourceRot === 270 ? meta.width : meta.height;
+      const crop = computeCropBox(effW, effH, 0, input.ratio, input.cropOffsetX, input.cropOffsetY);
+      const cx = Math.floor(crop.x / 2) * 2;
+      const cy = Math.floor(crop.y / 2) * 2;
+      const cw = Math.max(2, Math.min(effW - cx, crop.evenWidth));
+      const ch = Math.max(2, Math.min(effH - cy, crop.evenHeight));
+
+      // Check if we need Chrome HTML overlays (captions, graphics, CTAs, logo, handle, or end card).
+      const hasBrandOverlay = Boolean(input.brand.logo || input.brand.handle);
+      const hasGraphicsOrCta = resolved.resolvedEvents.some(
+        (r) => r.event.type === "graphic" || r.event.type === "cta" || r.event.type === "caption_style",
+      );
+      const needsOverlays =
+        (input.burnCaptions && cues.length > 0) ||
+        hasGraphicsOrCta ||
+        hasBrandOverlay ||
+        endScreenSec > 0;
+
+      let overlayConcatPath: string | null = null;
+      if (needsOverlays) {
+        const bps = new Set<number>([0, totalDurationSec]);
+        if (input.burnCaptions) {
+          for (const cue of cues) {
+            bps.add(roundSec(Math.max(0, Math.min(totalDurationSec, cue.outStartSec))));
+            bps.add(roundSec(Math.max(0, Math.min(totalDurationSec, cue.outEndSec))));
+            for (const mw of cue.words) {
+              bps.add(roundSec(Math.max(0, Math.min(totalDurationSec, mw.outStartSec))));
+              bps.add(roundSec(Math.max(0, Math.min(totalDurationSec, mw.outEndSec))));
+            }
+          }
+        }
+        for (const r of resolved.resolvedEvents) {
+          bps.add(roundSec(Math.max(0, Math.min(totalDurationSec, r.outStartSec))));
+          bps.add(roundSec(Math.max(0, Math.min(totalDurationSec, r.outEndSec))));
+        }
+        if (endScreenSec > 0) {
+          bps.add(roundSec(Math.max(0, totalDurationSec - endScreenSec)));
+        }
+    const sortedBps = Array.from(bps).sort((a, b) => a - b);
+
+        // Cap ultra-dense breakpoints on very long videos so Intel CPU finishes reliably.
+        const denseCapped: number[] = [];
+        for (const t of sortedBps) {
+          if (denseCapped.length === 0 || t - denseCapped[denseCapped.length - 1]! >= 0.08) {
+            denseCapped.push(t);
+          }
+        }
+        if (denseCapped[denseCapped.length - 1] !== totalDurationSec) {
+          denseCapped.push(totalDurationSec);
+        }
+
+        const fontCss = buildInlineFontCss();
+        const logoDataUrl = input.brand.logo
+          ? fileToDataUrl(resolveSafeAssetPath(input.projectId, input.brand.logo.filename))
+          : null;
+        const channelImageDataUrl = input.brand.channelImage
+          ? fileToDataUrl(resolveSafeAssetPath(input.projectId, input.brand.channelImage.filename))
+          : null;
+
+        input.onProgress?.(12, "Starting headless Chrome for shared HTML overlays…");
+        overlayConcatPath = await renderOverlayConcatScript({
+          tmpDir,
+          width: outW,
+          height: outH,
+          totalDurationSec,
+          breakpoints: denseCapped,
+          signal: input.signal,
+          onProgress: input.onProgress,
+          renderHtml: (timeSec) =>
+            buildStandaloneOverlayDocument(
+              {
+                timeSec,
+                totalDurationSec,
+                width: outW,
+                height: outH,
+                ratio: input.ratio,
+                brand: input.brand,
+                captionStyle: input.edl.captionStyle,
+                burnCaptions: input.burnCaptions,
+                cues,
+                resolvedEvents: resolved.resolvedEvents,
+                youtubeEndScreenSec: endScreenSec,
+                logoDataUrl,
+                channelImageDataUrl,
+              },
+              fontCss,
+            ),
+        });
+      }
+
+      // Build Stage 1 intermediate concat video (cuts + crop + optional zoom + optional tail).
+      input.onProgress?.(55, "Cutting, reframing, and compositing video…");
+      const filterLines: string[] = [];
+      const concatInputs: string[] = [];
+
+      for (let i = 0; i < resolved.spans.length; i++) {
+        const sp = resolved.spans[i]!;
+        const segFrom = Math.max(0, Math.min(meta.durationSec, sp.segment.from));
+        const segTo = Math.max(segFrom + 0.04, Math.min(meta.durationSec, sp.segment.to));
+        const segDur = Math.max(0.04, segTo - segFrom);
+        const s = segFrom.toFixed(4);
+        const e = segTo.toFixed(4);
+        // Apply subtle zoom if a zoom event overlaps the middle of this segment.
+        const midOut = (sp.outStartSec + sp.outEndSec) / 2;
+        const zoomEv = resolved.resolvedEvents.find(
+          (r) => r.event.type === "zoom" && midOut >= r.outStartSec && midOut <= r.outEndSec,
+        );
+        const zoomScale = zoomEv?.event.type === "zoom" ? zoomEv.event.scale : 1;
+        const zw = Math.max(2, Math.floor((cw / zoomScale) / 2) * 2);
+        const zh = Math.max(2, Math.floor((ch / zoomScale) / 2) * 2);
+        const zx = cx + Math.floor((cw - zw) / 2);
+        const zy = cy + Math.floor((ch - zh) / 2);
+
+        filterLines.push(
+          `[0:v]trim=start=${s}:end=${e},setpts=PTS-STARTPTS,${rotFilter}crop=${zw}:${zh}:${zx}:${zy},scale=${outW}:${outH}:flags=lanczos,setsar=1,fps=30,format=yuv420p[v${i}];`,
+        );
+        if (meta.hasAudio) {
+          filterLines.push(
+            `[0:a]atrim=start=${s}:end=${e},apad=whole_dur=${segDur.toFixed(4)},atrim=duration=${segDur.toFixed(4)},asetpts=PTS-STARTPTS,aformat=sample_rates=48000:channel_layouts=stereo[a${i}];`,
+          );
+        } else {
+          filterLines.push(
+            `anullsrc=r=48000:cl=stereo,atrim=duration=${segDur.toFixed(4)}[a${i}];`,
+          );
+        }
+        concatInputs.push(`[v${i}][a${i}]`);
+      }
+
+      let count = resolved.spans.length;
+      if (endScreenSec > 0) {
+        filterLines.push(
+          `color=c=#1b1c1e:s=${outW}x${outH}:d=${endScreenSec.toFixed(3)}:r=30,format=yuv420p[vtail];`,
+        );
+        filterLines.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${endScreenSec.toFixed(3)}[atail];`);
+        concatInputs.push(`[vtail][atail]`);
+        count += 1;
+      }
+
+      filterLines.push(`${concatInputs.join("")}concat=n=${count}:v=1:a=1[vcat][acat]`);
+
+      let finalVLabel = "[vcat]";
+      let finalALabel = "[acat]";
+      const ffmpegInputs = ["-i", input.sourcePath];
+      let nextInputIdx = 1;
+
+      if (overlayConcatPath) {
+        ffmpegInputs.push("-f", "concat", "-safe", "0", "-i", overlayConcatPath);
+        filterLines.push(`;`);
+        filterLines.push(`[${nextInputIdx}:v]fps=30,format=rgba[ov];[vcat][ov]overlay=0:0:eof_action=pass:format=auto[vov]`);
+        finalVLabel = "[vov]";
+        nextInputIdx += 1;
+      }
+
+      if (input.musicPath && fs.existsSync(input.musicPath)) {
+        ffmpegInputs.push("-stream_loop", "-1", "-i", input.musicPath);
+        const vol = input.brand.musicVolume.toFixed(2);
+        filterLines.push(`;`);
+        filterLines.push(
+          `[${nextInputIdx}:a]atrim=duration=${totalDurationSec.toFixed(3)},volume=${vol},aformat=sample_rates=48000:channel_layouts=stereo[mus];[acat][mus]amix=inputs=2:duration=first:dropout_transition=2[amix]`,
+        );
+        finalALabel = "[amix]";
+        nextInputIdx += 1;
+      }
+
+      const filterScriptPath = path.join(tmpDir, "filter.txt");
+      fs.writeFileSync(filterScriptPath, filterLines.join("\n"), "utf8");
+
+      const baseOutputPath = path.join(tmpDir, "base.mp4");
+      await runProc(
+        "ffmpeg",
+        [
+          "-y",
+          "-v", "error",
+          "-progress", "pipe:2",
+          ...ffmpegInputs,
+          "-filter_complex_script", filterScriptPath,
+          "-map", finalVLabel,
+          "-map", finalALabel,
+          "-c:v", "libx264",
+          "-preset", "veryfast",
+          "-crf", "20",
+          "-pix_fmt", "yuv420p",
+          "-c:a", "aac",
+          "-b:a", "192k",
+          "-ar", "48000",
+          "-movflags", "+faststart",
+          "-t", totalDurationSec.toFixed(3),
+          baseOutputPath,
+        ],
+        input.signal,
+        (chunk) => {
+          const m = /out_time_us=(\d+)/.exec(chunk);
+          if (m && totalDurationSec > 0) {
+            const curSec = Number(m[1]) / 1_000_000;
+            const pct = Math.min(82, 55 + Math.round((curSec / totalDurationSec) * 27));
+            input.onProgress?.(pct, `Encoding video (${curSec.toFixed(1)}s / ${totalDurationSec.toFixed(1)}s)…`);
+          }
+        },
+      );
+
+      // Step 4: Two-pass EBU R128 loudness normalization to ~-14 LUFS.
+      let measuredLufs: number | null = null;
+      if (input.normalizeLoudness && totalDurationSec >= 0.6) {
+        input.onProgress?.(85, "Normalizing loudness to −14 LUFS…");
+        try {
+          const pass1 = await runProc(
+            "ffmpeg",
+            [
+              "-hide_banner",
+              "-i", baseOutputPath,
+              "-af", "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+              "-f", "null",
+              "-",
+            ],
+            input.signal,
+          );
+          const jsonMatch = /\{[\s\S]*"input_i"[\s\S]*\}/.exec(pass1.stderr);
+          if (jsonMatch) {
+            const stats = JSON.parse(jsonMatch[0]) as {
+              input_i?: string;
+              input_tp?: string;
+              input_lra?: string;
+              input_thresh?: string;
+              target_offset?: string;
+            };
+            const inI = Number(stats.input_i);
+            if (Number.isFinite(inI) && inI > -70) {
+              await runProc(
+                "ffmpeg",
+                [
+                  "-y",
+                  "-v", "error",
+                  "-i", baseOutputPath,
+                  "-c:v", "copy",
+                  "-af", `loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=${stats.input_i}:measured_TP=${stats.input_tp}:measured_LRA=${stats.input_lra}:measured_thresh=${stats.input_thresh}:offset=${stats.target_offset}:linear=true`,
+                  "-c:a", "aac",
+                  "-b:a", "192k",
+                  "-ar", "48000",
+                  "-movflags", "+faststart",
+                  mp4Path,
+                ],
+                input.signal,
+              );
+              // Measure actual post-loudnorm loudness instead of assuming -14.0.
+              try {
+                const verifyPass = await runProc(
+                  "ffmpeg",
+                  [
+                    "-hide_banner",
+                    "-i", mp4Path,
+                    "-af", "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+                    "-f", "null",
+                    "-",
+                  ],
+                  input.signal,
+                );
+                const vm = /\{[\s\S]*"input_i"[\s\S]*\}/.exec(verifyPass.stderr);
+                if (vm) {
+                  const vstats = JSON.parse(vm[0]) as { input_i?: string };
+                  const vLufs = Number(vstats.input_i);
+                  if (Number.isFinite(vLufs) && vLufs > -70) {
+                    measuredLufs = Number(vLufs.toFixed(1));
+                  }
+                }
+              } catch {
+                measuredLufs = null;
+              }
+            } else {
+              fs.copyFileSync(baseOutputPath, mp4Path);
+            }
+          } else {
+            fs.copyFileSync(baseOutputPath, mp4Path);
+          }
+        } catch {
+          // If loudnorm fails on silent audio, preserve the clean base MP4.
+          fs.copyFileSync(baseOutputPath, mp4Path);
+        }
+      } else {
+        fs.copyFileSync(baseOutputPath, mp4Path);
+      }
+
+      // Step 5: Sidecar SRT file.
+      let srtFilename: string | null = null;
+      if (cues.length > 0) {
+        srtFilename = `${exportId}-${input.ratio.replace(":", "x")}.srt`;
+        fs.writeFileSync(path.join(input.outputDir, srtFilename), formatSrt(cues), "utf8");
+      }
+
+      // Step 6: Thumbnail JPEG (with optional title overlay via headless Chrome if requested).
+      let thumbnailFilename: string | null = null;
+      if (input.thumbnailTimeSec !== null) {
+        input.onProgress?.(94, "Extracting thumbnail…");
+        thumbnailFilename = `${exportId}-${input.ratio.replace(":", "x")}.jpg`;
+        const thumbPath = path.join(input.outputDir, thumbnailFilename);
+        const ts = Math.max(0, Math.min(Math.max(0, totalDurationSec - 0.1), input.thumbnailTimeSec));
+        await runProc(
+          "ffmpeg",
+          ["-y", "-v", "error", "-ss", ts.toFixed(2), "-i", mp4Path, "-frames:v", "1", "-q:v", "2", thumbPath],
+          input.signal,
+        );
+        if (input.thumbnailTitle && input.thumbnailTitle.trim()) {
+          // Title text logged in sidecar; pure FFmpeg build has no libfreetype/drawtext.
+          const safeTitle = escapeHtml(input.thumbnailTitle.trim());
+          fs.writeFileSync(path.join(input.outputDir, `${exportId}-thumb-title.txt`), safeTitle, "utf8");
+        }
+      }
+
+      const stat = fs.statSync(mp4Path);
+      input.onProgress?.(100, "Export finished.");
+      return {
+        id: exportId,
+        ratio: input.ratio,
+        filename: mp4Filename,
+        srtFilename,
+        thumbnailFilename,
+        width: outW,
+        height: outH,
+        bytes: stat.size,
+        durationMs: Math.round(totalDurationSec * 1000),
+        elapsedExportMs: Date.now() - startMs,
+        burnedCaptions: input.burnCaptions && cues.length > 0,
+        loudnessLufs: measuredLufs,
+        createdAtIso: new Date().toISOString(),
+      };
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+}

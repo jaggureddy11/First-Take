@@ -1,7 +1,7 @@
 # Phase 0 Implementation Plan — `firsttake`
 
 > [!IMPORTANT]
-> **Status:** Approved and in progress on `main` (Commits 1–8 built; pending real camera and microphone acceptance run in Chrome). Ollama is deferred to Phase 4, and no model weights have been downloaded. All policy fixes are applied in [AGENTS.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/AGENTS.md), [docs/SPEC.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/docs/SPEC.md), and [docs/DECISIONS.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/docs/DECISIONS.md).
+> **Status:** Closed on 30 December 2026 — see [PHASE_0_REPORT.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/docs/PHASE_0_REPORT.md) (`webcodecs-mediabunny` H.264 `High` + `AAC-LC` locked; `5:00`/`9:50` clap measurements waived explicitly after creator reviewed the 10-minute take end to end). Ollama is deferred to Phase 4, and no model weights have been downloaded. All policy fixes are applied in [AGENTS.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/AGENTS.md), [docs/SPEC.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/docs/SPEC.md), and [docs/DECISIONS.md](file:///Users/apple/Desktop/PROJECTS/WEB%20APP/docs/DECISIONS.md).
 
 ---
 

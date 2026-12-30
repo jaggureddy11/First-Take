@@ -14,7 +14,7 @@ Users: (1) a first-time creator who does not know framing, light, or hooks; (2) 
 
 Core flow: Choose format → Plan → Check setup → Record → Review transcript → Approve AI edit → Brand → Export.
 
-Target: Chrome and Edge on desktop first. Detect unsupported features and explain them. Safari and Firefox come later.
+Target: Chrome and Edge on **laptop and desktop only** (`1280×600` and larger viewports; smaller viewports show a plain message — no mobile layout). Detect unsupported features and explain them. Safari and Firefox come later.
 
 ## Features
 
@@ -24,7 +24,14 @@ Two paths, Reel/Short and YouTube video, each with its own guidance, length advi
 ### 2. Plan
 - Creator types a topic or pastes a script.
 - AI (local Ollama `Apache-2.0` model by default; optional BYOK hosted adapter) returns an outline (hook, points, call to action) and three hook options. Editable. The creator may skip this.
-- Teleprompter sits at the top of the screen beside the camera. Modes: voice-following scroll (using MIT sliding-window text alignment paired with **local** mic ASR by default; any browser Web Speech API option must be off by default with clear data-leaving-device disclosure), fixed speed, bullet cards. **Measure voice-following scroll while recording; if it drops frames, default to fixed speed.** Use Screen Wake Lock (`navigator.wakeLock`) during takes.
+- **Script notepad (Phase 1, laptop only):** Calm notes panel beside the camera preview, visible before and during recording (never recorded).
+  - Two tabs/sections: **Key points** (checkable list, tickable while recording by click or keyboard) and **Script** (free text).
+  - Text zoom (`A−` / `A+` buttons and `Ctrl`/`Cmd` `+`/`−` while focused in the panel, never zooming the page): `16–48 px`.
+  - Mouse/trackpad scroll plus optional auto-scroll with speed control.
+  - Resize, collapse, and move: **left**, **right**, or **top-centre under the camera** (with one line of help noting that top-centre keeps eyes nearest the lens).
+  - Autosaves text, zoom, position, and size locally across reloads and crashes.
+  - While typing/focused inside notes, recording shortcuts (`Space`, `R`) must not fire. Editing notes must not drop video frames.
+- Teleprompter (later Phase 1 step / optional upgrade): sits at the top of the screen beside the camera. Modes: voice-following scroll (using MIT sliding-window text alignment paired with **local** mic ASR by default; any browser Web Speech API option must be off by default with clear data-leaving-device disclosure), fixed speed, bullet cards. **Measure voice-following scroll while recording; if it drops frames, default to fixed speed.** Use Screen Wake Lock (`navigator.wakeLock`) during takes.
 
 ### 3. Setup coach (runs on-device)
 - Checks: camera resolution, exposure and backlight, face position and headroom, eye line, mic level, clipping, background noise, and **browser storage budget / persistence status** (`navigator.storage.estimate()` + `navigator.storage.persist()` + Incognito/tight-quota warning; note Chromium privacy caps prevent reporting exact OS free disk GB).
@@ -40,6 +47,7 @@ Two paths, Reel/Short and YouTube video, each with its own guidance, length advi
 - Write chunks to OPFS during recording (`FileSystemSyncAccessHandle` in a Dedicated Web Worker with explicit `flush()` on every fragment and a journaled manifest). A crash or closed tab must be recoverable, verified by actually killing the tab/process.
 - **Unexpected track end:** if any video or audio track ends unexpectedly (`track.onended`, unplugged device, OS revocation, or clicking "Stop sharing"), immediately flush remaining data, finalize the session cleanly, save the take, and show a clear notice — never discard the take silently.
 - Codec strategy: native WebCodecs H.264/AAC where supported; **Opus fallback in the browser** when AAC is unavailable (e.g., Linux Chrome), transcoded to AAC by server FFmpeg on export. Do **not** bundle `@mediabunny/aac-encoder` (LGPL-2.1+ FFmpeg WASM).
+- **Aspect-ratio selection with live crop preview (Phase 1):** Choose `9:16` (Reel/Short), `16:9` (YouTube), `1:1` (Square), or `4:5` (Portrait) before recording. Preview reshapes immediately and the layout rearranges around it with the notes panel beside it. **Always record the camera's full native frame** — store ratio, crop offset (`0..1`), and rotation as data so they can be changed after recording without re-encoding or cutting the source. Drag crop left/right (and Arrow keys) to frame yourself; lock ratio, rotation, and crop during a take. Show the true cropped pixel size (e.g., from `1280×720`: `9:16 = 405×720`, `4:5 = 576×720`, `1:1 = 720×720`) and warn plainly when export would upscale. Include a **Rotate 90°** control (writing track rotation metadata on WebCodecs+Mediabunny so vertically mounted cameras preview and record upright without re-encoding) and a toggleable **platform safe-zone overlay** (never recorded). Playback after recording applies the same crop and rotation as the live preview.
 - Countdown, pause, "redo last sentence", section markers, keyboard shortcuts.
 - Coach messages never appear in the recorded file.
 - Phone as camera (later phase): pair by QR, record full quality on the phone, sync and upload afterwards.
@@ -127,7 +135,7 @@ The video is the brightest and most important thing on screen. The app should fe
 - Record and edit stage (dark neutral, so colours are judged correctly): `#1B1C1E`, controls `#EDEDEF`.
 - One signal colour, tally red `#E5322D`, only for recording state and the record button.
 - Type: one UI family (`Instrument Sans`, `OFL-1.1`) plus explicit **`OFL-1.1` Indic script fallbacks** (`Noto Sans Devanagari`, `Noto Sans Kannada`, `Noto Sans Telugu`, `Noto Sans Tamil`) for Hindi, Kannada, Telugu, and Tamil text in app chrome and compositions. Caption fonts are a separate, user-facing set.
-- Record screen: preview fills the window; one large record button; settings hidden in a side drawer; teleprompter near the lens.
+- Record screen (`1280×600`+ laptop/desktop only): preview is the largest element with the chosen ratio; one large record button with the ratio picker beside it; calm high-contrast script notepad (left, right, or top-centre under the camera); settings hidden in a side drawer; plain message on viewports below `1280×600`.
 - Editor: preview in the middle, transcript left, AI suggestions right, simple timeline below. Advanced controls appear on request.
 - Motion only in response to user actions.
 - A first-time user must record and export without a tutorial video.
@@ -139,7 +147,9 @@ The video is the brightest and most important thing on screen. The app should fe
 
 ## Phases and acceptance tests
 0. **Spike.** Record 10 minutes using **real camera and mic** (not fake devices): audio/video drift under 100 ms, recovery after killing the tab, unexpected track-end saves the take cleanly, playable MP4. Report real camera resolution and dropped frames.
-1. **Recorder + coach + teleprompter.** A new user completes a good take unaided. Measure voice-following teleprompter while recording; default to fixed speed if it drops frames.
+1. **Recorder + script notepad + aspect-ratio crop preview + coach + teleprompter (laptop/desktop `1280×600`+ only).**
+   - *Slice 1A (Script notepad + aspect-ratio recording, blocked until Phase 0 passes):* Notes panel (`Key points` + `Script`, `16–48 px` zoom, auto-scroll, resize/collapse, left/right/top-centre, local autosave, shortcut isolation), ratio picker (`9:16`, `16:9`, `1:1`, `4:5`) with live draggable crop preview, true cropped pixel readout + upscale warning, `Rotate 90°`, safe-zone toggle, matching post-record playback crop, full native sensor frame recorded with ratio/crop/rotation stored as data. Acceptance (real camera, visible Chrome): (1) preview & playback crops match across all 4 ratios with screenshots at `1280×600`, `1366×650`, and `1440×900` (and small-screen message verified below `1280×600`); (2) 2-minute `9:16` take while zooming, scrolling, and ticking notes shows 0 encoder drops and clap offsets `< 100 ms`; (3) typing Space and `r` in notes never starts/stops recording; (4) reload restores notes and settings; (5) vertically rotated camera (or simulated rotated input) previews and records upright in Chrome, QuickTime, and FFmpeg. *(Out of scope in Slice 1A: cropped-file export [Phase 3], automatic face tracking, voice-following scroll, phone camera.)*
+   - *Slice 1B (Setup coach + optional teleprompter upgrade):* On-device framing/audio/storage coach and 10 s test take; measure voice-following teleprompter while recording and default to fixed speed if it drops frames. A new user completes a good take unaided.
 2. **Captions + text editing.** Timing and accuracy measured on 10 real clips (CPU `whisper.cpp` and GPU `faster-whisper`); speed target reported.
 3. **HyperFrames reframe + export.** All four ratios from one take; export matches preview; CPU & GPU export times reported.
 4. **AI edit director (Ollama).** Deferred model install/benchmark until Phase 4. Invalid AI output is rejected safely; every event is explainable and reversible; small vs mid-size Apache-2.0 Qwen benchmarked on this Mac (32 GB RAM).

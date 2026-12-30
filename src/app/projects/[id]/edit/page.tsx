@@ -215,8 +215,8 @@ export default function EditPage() {
 
   const cues = useMemo(() => {
     if (!edl) return [];
-    return buildCaptionCues(resolved.mappedWords, edl.ratio);
-  }, [edl, resolved.mappedWords]);
+    return buildCaptionCues(resolved.mappedWords, edl.ratio, project?.brand.captionWordsPerLine);
+  }, [edl, resolved.mappedWords, project?.brand.captionWordsPerLine]);
 
   const totalWithTail = resolved.totalDurationSec + (edl?.youtubeEndScreenSec ?? 0);
 
@@ -616,6 +616,17 @@ export default function EditPage() {
       source: "manual",
     };
     commitChange(transcript, { ...edl, events: [...edl.events, newEv] });
+  };
+
+  const updateBrandField = <K extends keyof Project["brand"]>(key: K, value: Project["brand"][K]) => {
+    if (!project) return;
+    const nextBrand = { ...project.brand, [key]: value };
+    setProject({ ...project, brand: nextBrand });
+    void fetch(`/api/projects/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brand: nextBrand }),
+    });
   };
 
   const applyCaptionStyle = (nextStyle: CaptionStyleId) => {
@@ -1209,6 +1220,68 @@ export default function EditPage() {
               })}
             </div>
 
+            {/* Compact caption tweaks bar (size, color, outline, Y position, words/line) */}
+            <details className="shrink-0 border-t border-[var(--stage-line)] bg-[var(--stage-bg)] px-4 py-1 text-[11px] text-[var(--stage-muted)]">
+              <summary className="cursor-pointer select-none py-0.5 hover:text-[var(--stage-fg)]">
+                Caption tweaks (size, color, outline, position, words/line)
+              </summary>
+              <div className="grid grid-cols-5 gap-3 py-2">
+                <label className="flex flex-col gap-0.5">
+                  <span>Size {Math.round((project.brand.captionSizeScale ?? 1) * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0.65}
+                    max={1.6}
+                    step={0.05}
+                    value={project.brand.captionSizeScale ?? 1}
+                    onChange={(e) => updateBrandField("captionSizeScale", Number(e.target.value))}
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span>Outline {project.brand.captionOutlinePx ?? 2}px</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={6}
+                    step={1}
+                    value={project.brand.captionOutlinePx ?? 2}
+                    onChange={(e) => updateBrandField("captionOutlinePx", Number(e.target.value))}
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span>Height {Math.round((project.brand.captionPositionY ?? 0.82) * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={0.92}
+                    step={0.02}
+                    value={project.brand.captionPositionY ?? 0.82}
+                    onChange={(e) => updateBrandField("captionPositionY", Number(e.target.value))}
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span>Words/line {project.brand.captionWordsPerLine ?? 5}</span>
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={project.brand.captionWordsPerLine ?? 5}
+                    onChange={(e) => updateBrandField("captionWordsPerLine", Number(e.target.value))}
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5">
+                  <span>Text color</span>
+                  <input
+                    type="color"
+                    value={project.brand.captionTextColor ?? "#FFFFFF"}
+                    onChange={(e) => updateBrandField("captionTextColor", e.target.value)}
+                    className="h-5 w-12 cursor-pointer rounded border border-[var(--stage-line)] bg-transparent"
+                  />
+                </label>
+              </div>
+            </details>
+
             {/* Playback & simple timeline */}
             <div className="shrink-0 space-y-2 border-t border-[var(--stage-line)] bg-[var(--stage-surface)] px-4 py-2.5">
               <div className="flex items-center gap-3 text-xs">
@@ -1326,14 +1399,25 @@ export default function EditPage() {
                   ))}
                 </div>
 
-                <button
-                  type="button"
-                  disabled={aiBusy || !transcript}
-                  onClick={() => void runDirector()}
-                  className="rounded bg-[var(--stage-fg)] px-3 py-2 font-medium text-[var(--stage-bg)] disabled:opacity-40"
-                >
-                  {aiBusy ? "Thinking…" : "Suggest edits"}
-                </button>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    disabled={aiBusy || !transcript}
+                    onClick={() => void runDirector(undefined, "rules")}
+                    className="flex-1 rounded bg-[var(--stage-fg)] px-3 py-2 font-medium text-[var(--stage-bg)] disabled:opacity-40"
+                  >
+                    {aiBusy ? "Working…" : "Suggest edits"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiBusy || !transcript}
+                    title="Ask local Ollama qwen3:4b to refine hook & keywords (slower on CPU)"
+                    onClick={() => void runDirector(undefined, "auto")}
+                    className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2.5 py-2 text-[11px] hover:border-[var(--stage-fg)] disabled:opacity-40"
+                  >
+                    Ollama
+                  </button>
+                </div>
 
                 {aiMessage && (
                   <p className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-2 text-[var(--stage-muted)]">
@@ -1403,6 +1487,68 @@ export default function EditPage() {
                           </button>
                         </div>
                         <p className="text-[11px] text-[var(--stage-muted)]">{ev.reason}</p>
+                        {ev.anchor.kind === "program_span" && (
+                          <div className="grid grid-cols-2 gap-1.5 pt-1 text-[10px] text-[var(--stage-muted)]">
+                            <label className="flex items-center gap-1">
+                              <span>Start</span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={Math.max(0.5, totalWithTail - 0.5)}
+                                step={0.1}
+                                value={Number(ev.anchor.from.toFixed(1))}
+                                onChange={(e) => {
+                                  const nextFrom = Math.max(0, Number(e.target.value));
+                                  updateEvent(ev.id, (cur) =>
+                                    cur.type !== "zoom" &&
+                                    cur.type !== "reframe" &&
+                                    cur.anchor.kind === "program_span"
+                                      ? {
+                                          ...cur,
+                                          anchor: {
+                                            kind: "program_span",
+                                            from: nextFrom,
+                                            to: Math.max(nextFrom + 0.5, cur.anchor.to),
+                                          },
+                                        }
+                                      : cur,
+                                  );
+                                }}
+                                className="w-14 rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-1 py-0.5 tabular-nums text-[var(--stage-fg)]"
+                              />
+                              <span>s</span>
+                            </label>
+                            <label className="flex items-center gap-1">
+                              <span>End</span>
+                              <input
+                                type="number"
+                                min={0.5}
+                                max={Math.max(1, totalWithTail)}
+                                step={0.1}
+                                value={Number(ev.anchor.to.toFixed(1))}
+                                onChange={(e) => {
+                                  const nextTo = Math.max(0.5, Number(e.target.value));
+                                  updateEvent(ev.id, (cur) =>
+                                    cur.type !== "zoom" &&
+                                    cur.type !== "reframe" &&
+                                    cur.anchor.kind === "program_span"
+                                      ? {
+                                          ...cur,
+                                          anchor: {
+                                            kind: "program_span",
+                                            from: Math.min(cur.anchor.from, Math.max(0, nextTo - 0.5)),
+                                            to: nextTo,
+                                          },
+                                        }
+                                      : cur,
+                                  );
+                                }}
+                                className="w-14 rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-1 py-0.5 tabular-nums text-[var(--stage-fg)]"
+                              />
+                              <span>s</span>
+                            </label>
+                          </div>
+                        )}
                         {ev.type === "cta" && (
                           <div className="grid grid-cols-3 gap-1 pt-1 text-[10px] text-[var(--stage-muted)]">
                             <label className="flex flex-col gap-0.5">

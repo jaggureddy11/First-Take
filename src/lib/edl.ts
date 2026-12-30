@@ -198,9 +198,14 @@ export function resolveEdlEvents(
 export function buildCaptionCues(
   mappedWords: readonly MappedWord[],
   ratio: AspectRatio,
+  maxWordsOverride?: number,
 ): CaptionCue[] {
   if (mappedWords.length === 0) return [];
-  const maxWords = ratio === "9:16" ? 4 : ratio === "4:5" ? 5 : ratio === "1:1" ? 6 : 8;
+  const defaultMaxWords = ratio === "9:16" ? 4 : ratio === "4:5" ? 5 : ratio === "1:1" ? 6 : 8;
+  const maxWords =
+    typeof maxWordsOverride === "number" && maxWordsOverride >= 1
+      ? Math.min(12, Math.round(maxWordsOverride))
+      : defaultMaxWords;
   const maxChars = ratio === "9:16" ? 26 : ratio === "4:5" ? 34 : 46;
   const maxGapSec = 0.65;
 

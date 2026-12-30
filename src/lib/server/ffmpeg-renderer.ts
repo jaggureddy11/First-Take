@@ -332,7 +332,7 @@ export class FfmpegRenderer implements Renderer {
       const outH = target.height;
 
       const resolved = resolveEdlEvents(input.edl, input.transcript?.words ?? []);
-      const cues = buildCaptionCues(resolved.mappedWords, input.ratio);
+      const cues = buildCaptionCues(resolved.mappedWords, input.ratio, input.brand.captionWordsPerLine);
       const endScreenSec =
         input.edl.youtubeEndScreenSec > 0 ? Math.min(20, input.edl.youtubeEndScreenSec) : 0;
       const totalDurationSec = roundSec(resolved.totalDurationSec + endScreenSec);

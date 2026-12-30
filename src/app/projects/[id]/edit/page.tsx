@@ -1779,6 +1779,38 @@ export default function EditPage() {
                   </button>
                 </div>
 
+                <div className="space-y-2 border-t border-[var(--stage-line)] pt-3">
+                  <p className="font-medium">Add sound effect at {outputTime.toFixed(1)}s</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(["pop", "click", "chime", "whoosh"] as const).map((sound) => (
+                      <button
+                        key={sound}
+                        type="button"
+                        onClick={() => {
+                          const start = Math.max(0, Math.min(Math.max(0, totalWithTail - 0.3), outputTime));
+                          const newEv: EdlEvent = {
+                            id: `sfx-${Date.now()}-${sound}`,
+                            type: "sound_effect",
+                            sound,
+                            volume: 0.45,
+                            anchor: { kind: "program_span", from: Number(start.toFixed(2)), to: Number((start + 0.35).toFixed(2)) },
+                            reason: `Added ${sound} sound effect`,
+                            enabled: true,
+                            source: "manual",
+                          };
+                          commitChange(transcript, { ...edl, events: [...edl.events, newEv] });
+                        }}
+                        className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] py-1 capitalize hover:border-[var(--stage-fg)]"
+                      >
+                        {sound}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-[var(--stage-muted)]">
+                    Synthesized locally by FFmpeg on export (license-free).
+                  </p>
+                </div>
+
                 <label className="flex items-center gap-2 border-t border-[var(--stage-line)] pt-3">
                   <input
                     type="checkbox"

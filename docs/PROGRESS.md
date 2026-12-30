@@ -1,8 +1,24 @@
 # Progress — `firsttake` (`docs/GOAL.md`)
 
 **Updated:** 30 December 2026
-**Current Stage:** DONE — All stages (`A → G`) shipped, verified, and tagged (`stage-g`). See `docs/FINAL_REPORT.md`.
-**Active Baseline:** `main` (verified `pnpm typecheck`, `64/64` unit tests, `check:licenses` `84` pkgs, `next build` without `sharp`)
+**Current Stage:** Core engine hardening shipped (`a407511` on `main`). Production server live at `http://127.0.0.1:3000`.
+**Active Baseline:** `main` (verified `pnpm typecheck`, `8/8` files / `72/72` unit tests, `check:licenses` `90` pkgs, `next build` without `sharp`)
+
+## Core Engine Fixes (`a407511`)
+- [x] **Real acoustic pause detection** (`silencedetect=noise=-32dB:d=0.45` with `0.12 s` speech padding) merged with word-gap pauses via `mergePauses()` (`src/lib/server/whisper-transcriber.ts`, `src/lib/edl.ts`).
+- [x] **Frame-accurate zoom & reframe sub-slicing** via `buildRenderSlices()` (`src/lib/edl.ts`, `src/lib/server/ffmpeg-renderer.ts`) so hook zooms and emphasis zooms inside a single long clip actually render — **plus** live `<video>` zoom/reframe preview in `/edit`.
+- [x] **Real FFmpeg `sidechaincompress` music ducking** under speech when `duckUnderSpeech !== false`.
+- [x] **NLE-style drag/trim Undo transactions** (`beginDrag` / `updateLive` / `endDrag` with `latestEdlRef`) — one Undo step per drag, zero PATCH flood.
+- [x] **End-to-end export verified** (`exp-15cf1b00-16x9.mp4`): `h264 1920×1080` **`9.600000 s`** + `aac 48000 Hz stereo` **`9.600000 s`** (**`0.000 ms` duration drift**), **`0` decode errors**.
+
+## OSS Upgrade Checklist (`docs/OSS_UPGRADE.md`)
+- [x] **Step 0 (`docs/BUGS.md`):** Reproduced quiet-audio (`-34.3 dB`) hallucination loop & collapsed timestamps (`34.00–34.04 s`) on `proj-20261230100645-fe15f5` (`source.mp4` untouched). Detected Telugu speech once audio was normalized (`-l te` / `-l hi`).
+- [x] **Step 2 (`@tscaps/engine` spike):** Evaluated `research/tscaps` (`2e9b24e73d3651a11673ec4e99675c87bd30a4d3`). `packages/engine` is browser-only and requires WebCodecs AAC + `@huggingface/transformers`, so we kept our FFmpeg `-14 LUFS` H.264/AAC renderer and adopted `tscaps/presets/` (`MIT`) CSS design patterns directly. `apps/studio` (`AGPL-3.0`) strictly excluded. Recorded in `docs/DECISIONS.md` (`D-26`).
+- [x] **Step 3 (Captions — EN, Hinglish, Tenglish):** Added FFmpeg `highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11` + `-mc 0` + repetition-loop & collapsed-timestamp sanitizer (`src/lib/captions/telugu-to-roman.ts`). Downloaded `ggml-hindi2hinglish-apex-q5_1.bin` (`595 MiB`, `Apache-2.0`). Built pure-TS Telugu→Roman transliterator with English loanword restoration + `/api/dictionary` persistence. Added `Save`, `All` (replace all + remember), `Merge`, `Split`, `−50ms / +50ms` timing shift in `/edit`.
+- [x] **Step 4 (Styles & OFL fonts):** Installed pinned `OFL-1.1` fonts (`Montserrat`, `Poppins`, `Anton`, `Bebas Neue`, `Archivo Black`, `Bangers`) and added **11 caption styles** (`clean`, `pill`, `tiktok_box`, `bold_pop`, `yellow_punch`, `red_editorial`, `comic_stroke`, `lyric_fade`, `bold`, `boxed`, `minimal`).
+- [x] **Step 5 (Rules-first AI edit):** Added `src/lib/ai/rules-director.ts` + EN/HI/TE filler lists + instant deterministic chat rules (`less zooming`, `no graphics`, `no cta`, `add progress`). Live verified on user take in **`33 ms`** with zero LLM dependency.
+- [x] **Step 6 (Overlay controls):** Added per-CTA `X / Y / Size` sliders and inline text editing on graphics in `/edit`.
+- [x] **Capture untouched:** `src/lib/capture/*`, `src/workers/*`, and `src/components/crop-preview.tsx` were never modified.
 
 ## Stage Checklist
 - [x] **Stage A:** Product shell (`/` library, `/start`, step flow header), server local-disk store (`.firsttake-data/`) with HTTP `206` `Range` seeking, hidden `/dev` diagnostics

@@ -3,7 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { buildCaptionCues, buildRenderSlices, formatSrt, resolveEdlEvents, roundSec } from "@/lib/edl";
+import {
+  buildCaptionCues,
+  buildRenderSlices,
+  buildSfxFilterLines,
+  formatSrt,
+  resolveEdlEvents,
+  roundSec,
+} from "@/lib/edl";
 import { buildStandaloneOverlayDocument, escapeHtml } from "@/lib/composition/templates";
 import { computeCropBox, EXPORT_TARGETS } from "@/lib/framing";
 import type { Renderer, RenderExportInput } from "@/lib/providers/renderer";
@@ -530,6 +537,14 @@ export class FfmpegRenderer implements Renderer {
         }
         finalALabel = "[amix]";
         nextInputIdx += 1;
+      }
+
+      // Procedural license-free sound effects (pop, click, chime, whoosh) synced to output time.
+      const sfxPlan = buildSfxFilterLines(resolved.resolvedEvents, finalALabel, totalDurationSec);
+      if (sfxPlan.count > 0) {
+        filterLines.push(`;`);
+        filterLines.push(sfxPlan.lines.join(";\n"));
+        finalALabel = sfxPlan.outputLabel;
       }
 
       const filterScriptPath = path.join(tmpDir, "filter.txt");

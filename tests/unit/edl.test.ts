@@ -5,6 +5,7 @@ import {
   buildOutputTimeline,
   buildRenderSlices,
   buildSegmentsFromEdits,
+  buildSfxFilterLines,
   createDefaultEdl,
   filterValidWordAnchors,
   formatSrt,
@@ -231,5 +232,62 @@ describe("EDL timeline maths", () => {
     expect(merged).toHaveLength(2);
     expect(merged[0]).toMatchObject({ startSec: 1, endSec: 2.5, durationSec: 1.5 });
     expect(merged[1]).toMatchObject({ startSec: 5, endSec: 5.6, durationSec: 0.6 });
+  });
+
+  it("builds valid procedural SFX FFmpeg filter lines for enabled sound_effect events", () => {
+    const sfx = buildSfxFilterLines(
+      [
+        {
+          event: {
+            id: "sfx-1",
+            type: "sound_effect",
+            sound: "pop",
+            volume: 0.4,
+            anchor: { kind: "program_span", from: 1.5, to: 1.7 },
+            reason: "emphasis",
+            enabled: true,
+            source: "manual",
+          },
+          outStartSec: 1.5,
+          outEndSec: 1.7,
+        },
+        {
+          event: {
+            id: "sfx-2",
+            type: "sound_effect",
+            sound: "whoosh",
+            volume: 0.3,
+            anchor: { kind: "program_span", from: 4.0, to: 4.3 },
+            reason: "transition",
+            enabled: true,
+            source: "manual",
+          },
+          outStartSec: 4.0,
+          outEndSec: 4.3,
+        },
+        {
+          event: {
+            id: "sfx-off",
+            type: "sound_effect",
+            sound: "click",
+            volume: 0.5,
+            anchor: { kind: "program_span", from: 6.0, to: 6.1 },
+            reason: "disabled",
+            enabled: false,
+            source: "manual",
+          },
+          outStartSec: 6.0,
+          outEndSec: 6.1,
+        },
+      ],
+      "[acat]",
+      10,
+    );
+    expect(sfx.count).toBe(2);
+    expect(sfx.outputLabel).toBe("[asfx]");
+    expect(sfx.lines[0]).toContain("adelay=1500|1500[sfx0]");
+    expect(sfx.lines[1]).toContain("anoisesrc=c=pink");
+    expect(sfx.lines[1]).toContain("adelay=4000|4000[sfx1]");
+    expect(sfx.lines[2]).toContain("amix=inputs=3:duration=first:normalize=0");
   });
 });

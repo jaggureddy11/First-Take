@@ -586,6 +586,62 @@ export function buildRenderSlices(
   return slices;
 }
 
+export function buildSfxFilterLines(
+  resolvedEvents: readonly ResolvedEvent[],
+  baseAudioLabel: string,
+  totalDurationSec: number,
+  maxEvents = 12,
+): { lines: string[]; outputLabel: string; count: number } {
+  const sfx = resolvedEvents
+    .filter((r) => r.event.enabled && r.event.type === "sound_effect")
+    .slice(0, maxEvents);
+  if (sfx.length === 0) {
+    return { lines: [], outputLabel: baseAudioLabel, count: 0 };
+  }
+
+  const lines: string[] = [];
+  const labels: string[] = [baseAudioLabel];
+
+  for (let i = 0; i < sfx.length; i++) {
+    const r = sfx[i]!;
+    if (r.event.type !== "sound_effect") continue;
+    const delayMs = Math.max(
+      0,
+      Math.round(Math.min(Math.max(0, totalDurationSec - 0.05), r.outStartSec) * 1000),
+    );
+    const vol = Math.max(0.05, Math.min(1, r.event.volume ?? 0.45)).toFixed(2);
+    let srcFilter: string;
+    switch (r.event.sound) {
+      case "click":
+        srcFilter = "sine=frequency=1800:duration=0.025,afade=t=out:st=0.005:d=0.02";
+        break;
+      case "chime":
+        srcFilter = "sine=frequency=880:duration=0.28,afade=t=out:st=0.03:d=0.25";
+        break;
+      case "whoosh":
+        srcFilter =
+          "anoisesrc=c=pink:r=48000:d=0.22:a=0.4,bandpass=f=900:width_type=h:w=1100,afade=t=in:st=0:d=0.08,afade=t=out:st=0.08:d=0.14";
+        break;
+      case "pop":
+      default:
+        srcFilter =
+          "sine=frequency=520:duration=0.09,asetrate=48000*0.65,aresample=48000,afade=t=out:st=0.02:d=0.07";
+        break;
+    }
+    const label = `[sfx${i}]`;
+    lines.push(
+      `${srcFilter},volume=${vol},aformat=sample_rates=48000:channel_layouts=stereo,adelay=${delayMs}|${delayMs}${label}`,
+    );
+    labels.push(label);
+  }
+
+  const outLabel = "[asfx]";
+  lines.push(
+    `${labels.join("")}amix=inputs=${labels.length}:duration=first:normalize=0:dropout_transition=0${outLabel}`,
+  );
+  return { lines, outputLabel: outLabel, count: sfx.length };
+}
+
 export function applyTranscriptHeuristics(transcript: Transcript): Transcript {
   const words = transcript.words.map((w) => ({
     ...w,

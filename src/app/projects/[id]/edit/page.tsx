@@ -83,6 +83,7 @@ export default function EditPage() {
   const [language, setLanguage] = useState<CaptionLanguage>("auto");
   const [customWordsRaw, setCustomWordsRaw] = useState("");
   const [applyDictionary, setApplyDictionary] = useState(false);
+  const [accuracyConsent, setAccuracyConsent] = useState(false);
   const [transcribeJob, setTranscribeJob] = useState<JobStatus | null>(null);
   const [editingWordId, setEditingWordId] = useState<string | null>(null);
   const [editingWordText, setEditingWordText] = useState("");
@@ -247,6 +248,12 @@ export default function EditPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { dictionary?: Record<string, string> } | null) => {
         if (d?.dictionary) setDictionary(d.dictionary);
+      })
+      .catch(() => {});
+    void fetch("/api/accuracy", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { consent?: boolean } | null) => {
+        if (typeof d?.consent === "boolean") setAccuracyConsent(d.consent);
       })
       .catch(() => {});
   }, [id]);
@@ -832,6 +839,18 @@ export default function EditPage() {
     if (!trimmed) {
       setEditingWordId(null);
       return;
+    }
+    if (accuracyConsent && trimmed !== word.text) {
+      void fetch("/api/accuracy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "record",
+          language: transcript.language,
+          original: word.text,
+          corrected: trimmed,
+        }),
+      }).catch(() => {});
     }
     const nextWords = transcript.words.map((w) =>
       w.id === word.id ? { ...w, text: trimmed, edited: true } : w,
@@ -1632,6 +1651,29 @@ export default function EditPage() {
                         Apply automatically on next caption run
                       </label>
                     )}
+                    <label className="flex items-center gap-1.5 pb-1 text-[10px] text-[var(--stage-muted)]">
+                      <input
+                        type="checkbox"
+                        checked={accuracyConsent}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setAccuracyConsent(next);
+                          void fetch("/api/accuracy", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ action: "consent", consent: next }),
+                          }).catch(() => {});
+                        }}
+                        className="accent-[var(--stage-fg)]"
+                      />
+                      <span>
+                        Measure accuracy from my fixes (
+                        <Link href="/accuracy" className="underline hover:text-[var(--stage-fg)]">
+                          report
+                        </Link>
+                        )
+                      </span>
+                    </label>
                     {Object.keys(dictionary).length === 0 ? (
                       <p className="text-[10px]">Double-click any word and Save to remember fixes here.</p>
                     ) : (

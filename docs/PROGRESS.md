@@ -1,8 +1,17 @@
 # Progress — `firsttake` (`docs/GOAL.md`)
 
 **Updated:** 3 January 2027
-**Current Stage:** All 6 stages of `docs/PRODUCTION.md` complete (`docs/FINAL_REPORT.md` written). Open user-only items: WER reference text, `"gunde"→"undi"` decision, Docker host check, owner login & deployment.
-**Active Baseline:** `main` (verified `pnpm typecheck`, `11/11` files / `91/91` unit tests, `check:licenses` `90` pkgs, `next build` without `sharp`, `5/5` real-Chrome Playwright E2E)
+**Current Stage:** All sections of `docs/LAUNCH.md` (`1, 2, 7, 3, 4, 6, 5`) complete (`docs/FINAL_REPORT.md` updated). Zero stray servers/tunnels running; real `.firsttake-data/` untouched.
+**Active Baseline:** `main` (verified `pnpm check:licenses` `90` pkgs, `pnpm typecheck`, `13/13` files / `97/97` unit tests, `next build` without `sharp`, `5/5` real-Chrome Playwright E2E, Docker `amd64` & `arm64` smoke tests)
+
+## `docs/LAUNCH.md` Checklist
+- [x] **1. Prove what is claimed:** GH Actions `53341361595` PASS (`2m9s`); clean clone PASS (`CLEAN_CLONE_RC=0`); fixed `Dockerfile` (`npm install -g pnpm@10.30.1`, `592a6a4`); Docker `linux/amd64` & `linux/arm64` smoke tests PASS.
+- [x] **2. Security before sharing:** Independent audit + fixed `1 CRITICAL + 10 HIGH + key MEDIUM/LOW` (`cafc635`).
+- [x] **7. Run and share:** `Start firsttake.command`, `Share firsttake.command` (`--allowed-mail` Quick Tunnel OTP gate + `caffeinate` + `Ctrl+C` cleanup), `scripts/check-owner-exists.mjs`, `scripts/launchagent.sh` (`da5f25b`).
+- [x] **3. Auto edit:** One-button chained flow with remembered choice, cancel, retry, per-change undo & undo all (`b87dd6d`).
+- [x] **4. Beginner experience:** 3-step nav + `More ▾`, Quick start guide, auto-transcribe on record/import, beginner screenshot review fixes (`a912e3c`).
+- [x] **6. Reliability:** Chunked `4 MB` resumable imports, 1× restart job retry, `statfsSync` disk warning + temp-only cleanup, live preview music ducking (`f2b63ee`).
+- [x] **5. Accuracy without homework:** Consent-gated per-user correction logging, `/accuracy` WER ("based on corrected words only"), repeated-fix dictionary suggestions never applied silently.
 
 ## `docs/PRODUCTION.md` Checklist
 - [x] **Stage 1 — Protect data:** Audited vanished projects (`docs/BUGS.md` `B7`: `fs.rmSync` hard delete + live-dir smoke tests + non-atomic dictionary/waveform writes). Added 7-day Trash (`moveProjectToTrash` / `restoreProjectFromTrash` / `purgeExpiredTrash`, `/api/trash`, `/api/trash/[id]`, Trash UI on `/`), `fsyncSync` atomic writes across JSON & assets, dynamic `FIRSTTAKE_DATA_DIR` getters, `scripts/backup.mjs` (`pnpm backup`) & `scripts/restore.mjs` (`pnpm restore`) with SHA-256 verification and traversal checks. Removed `sarvam_test.py` and unused `GEMINI_API_KEY` from `.env.example`. Verified with `tests/unit/project-store.test.ts` (isolated temp dir). Real `.firsttake-data/projects/proj-20270101120611-56dc59` untouched.

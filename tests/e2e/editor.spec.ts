@@ -327,6 +327,23 @@ test.describe.serial("Stage 2 + Stage 4: auth isolation, editor & export verific
     const usageJson = (await (await request.get("/api/usage")).json()) as { disk?: { freeBytes: number } };
     expect(usageJson.disk?.freeBytes).toBeGreaterThan(0);
 
+    // Private per-user caption accuracy endpoint requires consent & isolates per user.
+    const accBlocked = (await (await request.post("/api/accuracy", {
+      data: { action: "record", language: "en", original: "teh", corrected: "the" },
+    })).json()) as { saved: boolean };
+    expect(accBlocked.saved).toBe(false);
+    await request.post("/api/accuracy", { data: { action: "consent", consent: true } });
+    await request.post("/api/accuracy", { data: { action: "record", language: "en", original: "teh", corrected: "the" } });
+    await request.post("/api/accuracy", { data: { action: "record", language: "en", original: "teh", corrected: "the" } });
+    const ownerAcc = (await (await request.get("/api/accuracy")).json()) as {
+      totalSamples: number;
+      suggestions: Array<{ from: string; to: string; count: number }>;
+    };
+    expect(ownerAcc.totalSamples).toBe(2);
+    expect(ownerAcc.suggestions).toEqual([{ from: "teh", to: "the", count: 2 }]);
+    const friendAcc = (await (await friendReq.get("/api/accuracy")).json()) as { totalSamples: number };
+    expect(friendAcc.totalSamples).toBe(0);
+
     await friendCtx.close();
   });
 

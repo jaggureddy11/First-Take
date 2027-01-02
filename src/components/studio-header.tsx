@@ -110,6 +110,9 @@ export function StudioHeader({
               </Link>
             ))}
             <div className={`my-1 border-t ${isDark ? "border-[var(--stage-line)]" : "border-[var(--line-light)]"}`} />
+            <Link href="/accuracy" className="block px-3 py-1.5 hover:opacity-80">
+              Caption accuracy
+            </Link>
             <Link href="/" className="block px-3 py-1.5 hover:opacity-80">
               All projects
             </Link>

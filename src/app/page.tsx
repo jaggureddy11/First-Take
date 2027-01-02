@@ -528,10 +528,16 @@ export default function HomeLibraryPage() {
           {usage && (
             <div
               title="Monthly cloud speech minutes and server disk space used by your account"
-              className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-3 py-1.5 text-xs tabular-nums text-[var(--muted-light)]"
+              className="flex items-center gap-2 rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-3 py-1.5 text-xs tabular-nums text-[var(--muted-light)]"
             >
-              Captions: <span className="font-medium text-[var(--text-light)]">{usage.captionMinutesUsed}</span> / {usage.monthlyCaptionMinutesLimit} min/mo · Storage:{" "}
-              <span className="font-medium text-[var(--text-light)]">{formatBytes(usage.storageBytesUsed)}</span> / {formatBytes(usage.storageLimitBytes)}
+              <span>
+                Captions: <span className="font-medium text-[var(--text-light)]">{usage.captionMinutesUsed}</span> / {usage.monthlyCaptionMinutesLimit} min/mo · Storage:{" "}
+                <span className="font-medium text-[var(--text-light)]">{formatBytes(usage.storageBytesUsed)}</span> / {formatBytes(usage.storageLimitBytes)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <Link href="/accuracy" className="underline hover:text-[var(--text-light)]">
+                Accuracy
+              </Link>
             </div>
           )}
         </div>

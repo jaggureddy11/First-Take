@@ -4,47 +4,55 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
+      # Bind to localhost only; expose over HTTPS via Tailscale Serve or Caddy.
       - "127.0.0.1:3000:3000"
+    env_file:
+      - .env
     environment:
       - NEXT_PUBLIC_APP_NAME=firsttake
-      - FIRSTTAKE_DATA_DIR=/app/.firsttake-data
-      - FIRSTTAKE_MODELS_DIR=/app/models
-      - OLLAMA_BASE_URL=http://ollama:11434
-      - OLLAMA_MODEL=qwen3:4b
+      - FIRSTTAKE_DATA_DIR=/data
       - CHROME_PATH=/usr/bin/chromium
+      - FIRSTTAKE_MAX_EXPORTS=1
+      - FIRSTTAKE_MAX_TRANSCRIBES=2
+      - SARVAM_CHAT_MODEL=sarvam-105b-conversations
     volumes:
-      - ./data:/app/.firsttake-data
-      - ./models:/app/models
+      - firsttake-data:/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  ollama:
-    image: ollama/ollama:0.40.26
-    profiles: ["ai"]
-    ports:
-      - "127.0.0.1:11434:11434"
-    volumes:
-      - ./models/ollama:/root/.ollama
-    restart: unless-stopped
-
-  postgres:
-    image: postgres:17-alpine
-    profiles: ["db"]
+  backup:
+    image: node:26-bookworm-slim
+    depends_on:
+      app:
+        condition: service_healthy
     environment:
-      POSTGRES_USER: firsttake
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-firsttake_local_dev}
-      POSTGRES_DB: firsttake
+      - FIRSTTAKE_DATA_DIR=/data
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - firsttake-data:/data:ro
+      - ./backups:/backups
+      - ./scripts/backup.mjs:/scripts/backup.mjs:ro
+    # Runs once every 24h, retaining the 14 most recent SHA-256-verified backups.
+    command: >
+      sh -c 'while true; do
+        node /scripts/backup.mjs --data-dir /data --out /backups --keep 14;
+        sleep 86400;
+      done'
     restart: unless-stopped
-
-  seaweedfs:
-    image: chrislusf/seaweedfs:4.59
-    profiles: ["s3"]
-    command: "server -s3 -dir=/data"
-    volumes:
-      - s3data:/data
-    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
 
 volumes:
-  pgdata:
-  s3data:
+  firsttake-data:

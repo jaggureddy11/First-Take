@@ -1,10 +1,11 @@
 import path from "node:path";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { getUserQuotaUsage, requireProjectAccess } from "@/lib/server/auth";
+import { detectMagicMime } from "@/lib/server/upload-security";
 import {
   getGlobalBrandAssetsDir,
   getProjectAssetsDir,
-  readProject,
   sanitizeFilename,
   saveGlobalBrand,
   saveProject,
@@ -22,12 +23,11 @@ const AUDIO_EXTS = new Set([".mp3", ".wav", ".m4a", ".ogg"]);
 const MAX_ASSET_BYTES = 50 * 1024 * 1024; // 50 MB
 
 export async function POST(req: Request, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  const project = access.project;
   try {
-    const { id } = await ctx.params;
-    const project = readProject(id);
-    if (!project) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
 
     const form = await req.formData();
     const slot = String(form.get("slot") || "");
@@ -62,8 +62,32 @@ export async function POST(req: Request, ctx: Ctx) {
     const filename = `${slot}-${crypto.randomBytes(4).toString("hex")}${ext}`;
     const dir = getProjectAssetsDir(id);
     const buf = Buffer.from(await file.arrayBuffer());
+    const usage = getUserQuotaUsage(access.user);
+    if (usage.storageBytesUsed + buf.length > usage.storageLimitBytes) {
+      return NextResponse.json(
+        { error: "Storage limit reached. Delete unused projects or ask the owner to raise your limit." },
+        { status: 507 },
+      );
+    }
+    const magic = detectMagicMime(buf);
+    const allowedImageMagic = new Set(["png", "jpeg", "webp", "gif"]);
+    const allowedAudioMagic = new Set(["wav", "mp3", "mp4", "ogg"]);
+    if (isImageSlot && (!magic || !allowedImageMagic.has(magic))) {
+      return NextResponse.json(
+        { error: "File contents do not match a valid PNG, JPG, WebP, or GIF image." },
+        { status: 400 },
+      );
+    }
+    if (!isImageSlot && (!magic || !allowedAudioMagic.has(magic))) {
+      return NextResponse.json(
+        { error: "File contents do not match a valid MP3, WAV, M4A, or OGG audio file." },
+        { status: 400 },
+      );
+    }
     writeFileAtomic(path.join(dir, filename), buf);
-    writeFileAtomic(path.join(getGlobalBrandAssetsDir(), filename), buf);
+    if (access.user.role === "owner") {
+      writeFileAtomic(path.join(getGlobalBrandAssetsDir(), filename), buf);
+    }
 
     const asset = {
       filename,
@@ -78,7 +102,7 @@ export async function POST(req: Request, ctx: Ctx) {
       [slot]: asset,
     };
     const updated = saveProject({ ...project, brand: nextBrand });
-    saveGlobalBrand(nextBrand);
+    if (access.user.role === "owner") saveGlobalBrand(nextBrand);
 
     return NextResponse.json({ project: updated, asset }, { status: 201 });
   } catch (err) {

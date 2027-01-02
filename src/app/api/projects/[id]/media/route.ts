@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { NextResponse } from "next/server";
 import { createDefaultEdl } from "@/lib/edl";
 import { FramingSchema } from "@/lib/framing";
+import { getUserQuotaUsage, requireProjectAccess } from "@/lib/server/auth";
 import {
   getProjectSourcePath,
   probeMediaFile,
@@ -67,10 +68,12 @@ function serveFileWithRange(req: Request, filePath: string, mimeType: string): R
 }
 
 export async function GET(req: Request, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  const project = access.project;
   try {
-    const { id } = await ctx.params;
-    const project = readProject(id);
-    if (!project || !project.sourceMedia) {
+    if (!project.sourceMedia) {
       return NextResponse.json({ error: "No recording attached yet" }, { status: 404 });
     }
     const filePath = getProjectSourcePath(id, project.sourceMedia.filename);
@@ -87,12 +90,21 @@ export async function GET(req: Request, ctx: Ctx) {
 }
 
 export async function POST(req: Request, ctx: Ctx) {
-  try {
-    const { id } = await ctx.params;
-    const project = readProject(id);
-    if (!project) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  const project = access.project;
+  const contentLen = Number(req.headers.get("content-length") || 0);
+  if (contentLen > 0) {
+    const usage = getUserQuotaUsage(access.user);
+    if (usage.storageBytesUsed + contentLen > usage.storageLimitBytes) {
+      return NextResponse.json(
+        { error: "Storage limit reached. Delete unused projects or ask the owner to raise your limit." },
+        { status: 507 },
+      );
     }
+  }
+  try {
 
     const contentType = req.headers.get("content-type") || "video/mp4";
     const isWebm = contentType.includes("webm") || req.headers.get("x-firsttake-ext") === "webm";

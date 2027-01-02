@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { requireProjectAccess } from "@/lib/server/auth";
 import { resolveSafeAssetPath } from "@/lib/server/project-store";
 
 export const runtime = "nodejs";
@@ -20,9 +21,11 @@ const MIME_BY_EXT: Record<string, string> = {
   ".ogg": "audio/ogg",
 };
 
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
+  const { id, filename } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
   try {
-    const { id, filename } = await ctx.params;
     const filePath = resolveSafeAssetPath(id, filename);
     if (!fs.existsSync(filePath)) {
       return NextResponse.json({ error: "Asset not found" }, { status: 404 });

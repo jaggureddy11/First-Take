@@ -1,18 +1,24 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getDictionaryPath, writeJsonAtomic } from "@/lib/server/project-store";
-import { readCustomDictionary } from "@/lib/server/whisper-transcriber";
+import { readUserDictionary, requireUser, writeUserDictionary } from "@/lib/server/auth";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 const PatchDictionarySchema = z.object({
   from: z.string().min(1).max(120),
   to: z.string().max(120),
 });
 
-export async function GET() {
-  return NextResponse.json({ dictionary: readCustomDictionary() });
+export async function GET(req: Request) {
+  const auth = requireUser(req);
+  if ("response" in auth) return auth.response;
+  return NextResponse.json({ dictionary: readUserDictionary(auth.user) });
 }
 
 export async function POST(req: Request) {
+  const auth = requireUser(req);
+  if ("response" in auth) return auth.response;
   let body: unknown;
   try {
     body = await req.json();
@@ -24,7 +30,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Expected { from, to } strings." }, { status: 400 });
   }
 
-  const dict = readCustomDictionary();
+  const dict = readUserDictionary(auth.user);
   const key = parsed.data.from.trim();
   const val = parsed.data.to.trim();
   if (!val) {
@@ -33,6 +39,6 @@ export async function POST(req: Request) {
     dict[key] = val;
   }
 
-  writeJsonAtomic(getDictionaryPath(), dict);
+  writeUserDictionary(auth.user.id, dict);
   return NextResponse.json({ dictionary: dict });
 }

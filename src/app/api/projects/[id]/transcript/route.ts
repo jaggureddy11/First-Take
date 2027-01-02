@@ -1,31 +1,26 @@
 import { NextResponse } from "next/server";
 import { applyTranscriptHeuristics } from "@/lib/edl";
 import { TranscriptSchema } from "@/lib/schemas/transcript";
-import { readProject, readTranscript, saveTranscript } from "@/lib/server/project-store";
+import { requireProjectAccess } from "@/lib/server/auth";
+import { readTranscript, saveTranscript } from "@/lib/server/project-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(_req: Request, ctx: Ctx) {
-  try {
-    const { id } = await ctx.params;
-    if (!readProject(id)) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
-    return NextResponse.json({ transcript: readTranscript(id) });
-  } catch {
-    return NextResponse.json({ error: "Invalid project ID" }, { status: 400 });
-  }
+export async function GET(req: Request, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  return NextResponse.json({ transcript: readTranscript(id) });
 }
 
 export async function PUT(req: Request, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
   try {
-    const { id } = await ctx.params;
-    if (!readProject(id)) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
     const body = await req.json();
     const parsed = TranscriptSchema.safeParse(body);
     if (!parsed.success) {

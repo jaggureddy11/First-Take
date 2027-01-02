@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
+import { requireProjectAccess } from "@/lib/server/auth";
 import { resolveSafeExportPath } from "@/lib/server/project-store";
 
 export const runtime = "nodejs";
@@ -18,8 +19,10 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 export async function GET(req: Request, ctx: Ctx) {
+  const { id, filename } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
   try {
-    const { id, filename } = await ctx.params;
     const filePath = resolveSafeExportPath(id, filename);
     if (!fs.existsSync(filePath)) {
       return NextResponse.json({ error: "Export not found" }, { status: 404 });

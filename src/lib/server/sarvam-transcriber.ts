@@ -410,7 +410,7 @@ export class SarvamTranscriber implements Transcriber {
         : reindexed;
 
       // Never silently rewrite words: only apply saved dictionary when explicitly opted in.
-      const dict = options.applyDictionary ? readCustomDictionary() : {};
+      const dict = options.applyDictionary ? (options.dictionary ?? readCustomDictionary()) : {};
       const { words: correctedWords, applied: appliedDictionary } =
         applyCustomDictionaryTracked(normalizedWords, dict);
 

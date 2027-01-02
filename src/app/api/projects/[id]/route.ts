@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { UpdateProjectInputSchema } from "@/lib/schemas/project";
+import { requireProjectAccess } from "@/lib/server/auth";
 import {
   moveProjectToTrash,
   readEdl,
-  readProject,
   readTranscript,
   saveGlobalBrand,
   saveProject,
@@ -14,33 +14,23 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(_req: Request, ctx: Ctx) {
-  try {
-    const { id } = await ctx.params;
-    const project = readProject(id);
-    if (!project) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
-    return NextResponse.json({
-      project,
-      transcript: readTranscript(id),
-      edl: readEdl(id),
-    });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Invalid project ID" },
-      { status: 400 },
-    );
-  }
+export async function GET(req: Request, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  return NextResponse.json({
+    project: access.project,
+    transcript: readTranscript(id),
+    edl: readEdl(id),
+  });
 }
 
 export async function PATCH(req: Request, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  const existing = access.project;
   try {
-    const { id } = await ctx.params;
-    const existing = readProject(id);
-    if (!existing) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
     const body = await req.json();
     const parsed = UpdateProjectInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -56,7 +46,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
         ? { ...existing.sourceMedia, markers: patch.markers }
         : existing.sourceMedia;
 
-    if (patch.brand) {
+    if (patch.brand && access.user.role === "owner") {
       saveGlobalBrand(patch.brand);
     }
 
@@ -79,10 +69,12 @@ export async function PATCH(req: Request, ctx: Ctx) {
   }
 }
 
-export async function DELETE(_req: Request, ctx: Ctx) {
+export async function DELETE(req: Request, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
   try {
-    const { id } = await ctx.params;
-    const meta = moveProjectToTrash(id);
+    const meta = moveProjectToTrash(id, access.user.id);
     if (!meta) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }

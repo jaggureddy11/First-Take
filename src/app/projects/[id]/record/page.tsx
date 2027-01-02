@@ -6,6 +6,7 @@ import { CropPreview } from "@/components/crop-preview";
 import { ScriptNotepad } from "@/components/script-notepad";
 import { StudioHeader } from "@/components/studio-header";
 import { ViewportGuard } from "@/components/viewport-guard";
+import { uploadRecordingChunked } from "@/lib/upload/chunked-upload";
 import { startMediaRecorderCapture } from "@/lib/capture/media-recorder-pipeline";
 import {
   detectCaptureCapabilities,
@@ -212,19 +213,17 @@ export default function ProjectRecordPage() {
       setStatusMsg("Saving take to project workspace…");
       try {
         const { blob } = await opfsStorage.readSessionFile(manifest.sessionId);
-        const res = await fetch(`/api/projects/${id}/media`, {
-          method: "POST",
-          headers: {
-            "Content-Type": blob.type || "video/mp4",
-            "x-firsttake-opfs-id": manifest.sessionId,
-            "x-firsttake-duration-ms": String(manifest.durationMs),
-            "x-firsttake-capture-mode": sourceMode,
-            "x-firsttake-framing": JSON.stringify(framing),
-            "x-firsttake-markers": JSON.stringify(markers),
-          },
-          body: blob,
+        await uploadRecordingChunked({
+          projectId: id,
+          blob,
+          uploadId: manifest.sessionId,
+          mimeType: blob.type || "video/mp4",
+          durationMs: manifest.durationMs,
+          captureMode: sourceMode,
+          framingJson: JSON.stringify(framing),
+          markersJson: JSON.stringify(markers),
+          onProgress: (_pct, msg) => setStatusMsg(msg),
         });
-        if (!res.ok) throw new Error("Failed to copy take into project.");
         setSavedNotice(
           manifest.endReason === "track_ended_unexpectedly"
             ? `Your ${manifest.endedTrackKind ?? "device"} stopped unexpectedly — your take (${formatClock(manifest.durationMs)}) was saved cleanly.`

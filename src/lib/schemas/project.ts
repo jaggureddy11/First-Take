@@ -79,6 +79,7 @@ export type ExportRecord = z.infer<typeof ExportRecordSchema>;
 export const ProjectSchema = z.object({
   version: z.literal(1),
   id: ProjectIdSchema,
+  ownerId: z.string().min(1).optional(),
   title: z.string().min(1).max(120),
   format: ProjectFormatSchema,
   status: ProjectStatusSchema.default("draft"),

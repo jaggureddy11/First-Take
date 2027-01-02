@@ -3,13 +3,9 @@ import { z } from "zod";
 import { buildRulesBasedEdlEvents } from "@/lib/ai/rules-director";
 import { buildOutputTimeline, createDefaultEdl } from "@/lib/edl";
 import { EdlIntensitySchema } from "@/lib/schemas/edl";
+import { formatFriendlyServiceError, requireProjectAccess } from "@/lib/server/auth";
 import { SarvamPlanner } from "@/lib/server/sarvam-planner";
-import {
-  readEdl,
-  readProject,
-  readTranscript,
-  saveEdl,
-} from "@/lib/server/project-store";
+import { readEdl, readTranscript, saveEdl } from "@/lib/server/project-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -96,12 +92,11 @@ function applyQuickChatRule(
 
 export async function POST(req: Request, ctx: Ctx) {
   const started = Date.now();
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  const project = access.project;
   try {
-    const { id } = await ctx.params;
-    const project = readProject(id);
-    if (!project) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
     const transcript = readTranscript(id);
     if (!transcript || transcript.words.length === 0) {
       return NextResponse.json(
@@ -244,9 +239,10 @@ export async function POST(req: Request, ctx: Ctx) {
       });
     }
   } catch (err) {
+    const friendly = formatFriendlyServiceError(err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Edit director unavailable" },
-      { status: 503 },
+      { error: friendly.message },
+      { status: friendly.status === 500 ? 503 : friendly.status },
     );
   }
 }

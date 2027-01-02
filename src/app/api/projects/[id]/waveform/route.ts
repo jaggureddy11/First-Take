@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import { getProjectDir, readProject, writeJsonAtomic } from "@/lib/server/project-store";
+import { requireProjectAccess } from "@/lib/server/auth";
+import { getProjectDir, writeJsonAtomic } from "@/lib/server/project-store";
 
 const execFileAsync = promisify(execFile);
 
@@ -17,12 +18,14 @@ const BINS = 600;
  * using separate-process FFmpeg (8 kHz mono signed 16-bit PCM). Cached as waveform.json.
  */
 export async function GET(
-  _req: Request,
+  req: Request,
   ctx: { params: Promise<{ id: string }> },
 ) {
   const { id } = await ctx.params;
-  const project = readProject(id);
-  if (!project || !project.sourceMedia) {
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  const project = access.project;
+  if (!project.sourceMedia) {
     return NextResponse.json({ error: "Media not found" }, { status: 404 });
   }
 

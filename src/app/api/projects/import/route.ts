@@ -8,6 +8,11 @@ import { NextResponse } from "next/server";
 import { createDefaultEdl } from "@/lib/edl";
 import type { AspectRatio } from "@/lib/framing";
 import {
+  formatFriendlyServiceError,
+  getUserQuotaUsage,
+  requireUser,
+} from "@/lib/server/auth";
+import {
   createProject,
   discardIncompleteProject,
   getProjectSourcePath,
@@ -126,6 +131,9 @@ function pickInitialRatio(width: number, height: number): {
  * to H.264/AAC +faststart MP4), creates the project, and lands straight in /edit.
  */
 export async function POST(req: Request) {
+  const auth = requireUser(req);
+  if ("response" in auth) return auth.response;
+
   let createdProjectId: string | null = null;
   let uploadTmpPath: string | null = null;
 
@@ -150,9 +158,18 @@ export async function POST(req: Request) {
         { status: 413 },
       );
     }
+    if (contentLength > 0) {
+      const usage = getUserQuotaUsage(auth.user);
+      if (usage.storageBytesUsed + contentLength > usage.storageLimitBytes) {
+        return NextResponse.json(
+          { error: "Storage limit reached. Delete unused projects or ask the owner to raise your limit." },
+          { status: 507 },
+        );
+      }
+    }
 
     const title = cleanTitleFromFilename(rawName);
-    const project = createProject({ title, format: "youtube", aspectRatio: "16:9" });
+    const project = createProject({ title, format: "youtube", aspectRatio: "16:9", ownerId: auth.user.id });
     createdProjectId = project.id;
 
     const targetMp4Path = getProjectSourcePath(project.id, "source.mp4");
@@ -297,9 +314,7 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
-    return NextResponse.json(
-      { error: `Could not import video: ${msg.slice(0, 220)}` },
-      { status: 500 },
-    );
+    const friendly = formatFriendlyServiceError(err);
+    return NextResponse.json({ error: friendly.message }, { status: friendly.status });
   }
 }

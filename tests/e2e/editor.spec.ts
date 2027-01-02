@@ -152,7 +152,18 @@ function measureImageStats(imgPath: string): { mean: number; stddev: number } {
   return { mean, stddev: Math.sqrt(sq / raw.length) };
 }
 
-test.describe.serial("Stage 2: end-to-end editor & export verification (temp data dir)", () => {
+const OWNER_EMAIL = "owner@example.test";
+const OWNER_PASSWORD = "OwnerPassword123!";
+
+async function signInOwner(page: Page) {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(OWNER_EMAIL);
+  await page.getByLabel("Password").fill(OWNER_PASSWORD);
+  await page.locator("form").getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL((u) => u.pathname === "/");
+}
+
+test.describe.serial("Stage 2 + Stage 4: auth isolation, editor & export verification (temp data dir)", () => {
   test.beforeAll(() => {
     fs.rmSync(DATA_DIR, { recursive: true, force: true });
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -164,8 +175,107 @@ test.describe.serial("Stage 2: end-to-end editor & export verification (temp dat
     fs.rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  test("import matrix: MP4, MOV, WebM, portrait, no-audio, and corrupt rejection", async ({ page, request }) => {
+  test("unauthenticated API access is blocked and owner setup + friend isolation work", async ({ browser, request }) => {
+    expect((await request.get("/api/projects")).status()).toBe(401);
+    expect((await request.get("/api/dictionary")).status()).toBe(401);
+    expect((await request.get("/api/trash")).status()).toBe(401);
+    expect((await request.get("/api/health")).status()).toBe(200);
+
+    const setupRes = await request.post("/api/auth/setup", {
+      data: { name: "Owner", email: OWNER_EMAIL, password: OWNER_PASSWORD },
+    });
+    expect(setupRes.status()).toBe(201);
+
+    const dupSetup = await request.post("/api/auth/setup", {
+      data: { name: "Attacker", email: "evil@example.test", password: "Password123!" },
+    });
+    expect(dupSetup.status()).toBe(403);
+
+    const ownerProjRes = await request.post("/api/projects", {
+      data: { title: "Owner Secret Video", format: "reel" },
+    });
+    expect(ownerProjRes.status()).toBe(201);
+    const { project: ownerProj } = (await ownerProjRes.json()) as { project: { id: string } };
+    await request.post("/api/dictionary", { data: { from: "secretword", to: "replacedword" } });
+
+    const invRes = await request.post("/api/auth/invites", {
+      data: { emailHint: "friend@example.test", monthlyCaptionMinutesLimit: 30, storageLimitGb: 2 },
+    });
+    expect(invRes.status()).toBe(201);
+    const { invite } = (await invRes.json()) as { invite: { code: string } };
+
+    const friendCtx = await browser.newContext();
+    const friendReq = friendCtx.request;
+    const regRes = await friendReq.post("/api/auth/register", {
+      data: {
+        inviteCode: invite.code,
+        name: "Friend",
+        email: "friend@example.test",
+        password: "FriendPassword123!",
+      },
+    });
+    expect(regRes.status()).toBe(201);
+
+    const friendList = (await (await friendReq.get("/api/projects")).json()) as { projects: unknown[] };
+    expect(friendList.projects).toHaveLength(0);
+    expect((await friendReq.get(`/api/projects/${ownerProj.id}`)).status()).toBe(404);
+    expect((await friendReq.get(`/api/projects/${ownerProj.id}/media`)).status()).toBe(404);
+    expect((await friendReq.get(`/api/projects/${ownerProj.id}/srt`)).status()).toBe(404);
+    expect((await friendReq.get(`/api/projects/${ownerProj.id}/waveform`)).status()).toBe(404);
+    expect((await friendReq.get(`/api/projects/${ownerProj.id}/edl`)).status()).toBe(404);
+    expect((await friendReq.delete(`/api/projects/${ownerProj.id}`)).status()).toBe(404);
+    expect((await friendReq.get("/api/auth/invites")).status()).toBe(403);
+    expect((await friendReq.get("/api/tools")).status()).toBe(403);
+    const friendDict = (await (await friendReq.get("/api/dictionary")).json()) as { dictionary: Record<string, string> };
+    expect(friendDict.dictionary).toEqual({});
+
+    // Verify resumable chunked upload endpoint stores chunk 0, reports receivedChunks, and assembles after chunk 1.
+    const mp4Buf = fs.readFileSync(fixtures.noAudio);
+    const mid = Math.floor(mp4Buf.length / 2);
+    const upId = "up-resumable-test-1";
+    const c0 = await request.post(`/api/projects/${ownerProj.id}/media/upload`, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "x-upload-id": upId,
+        "x-chunk-index": "0",
+        "x-total-chunks": "2",
+        "x-total-bytes": String(mp4Buf.length),
+        "x-firsttake-ext": "mp4",
+      },
+      data: mp4Buf.subarray(0, mid),
+    });
+    expect(c0.status()).toBe(200);
+    expect((await c0.json()).complete).toBe(false);
+
+    const statusCheck = await (await request.get(`/api/projects/${ownerProj.id}/media/upload?uploadId=${upId}`)).json() as {
+      receivedChunks: number[];
+    };
+    expect(statusCheck.receivedChunks).toEqual([0]);
+
+    const c1 = await request.post(`/api/projects/${ownerProj.id}/media/upload`, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "x-upload-id": upId,
+        "x-chunk-index": "1",
+        "x-total-chunks": "2",
+        "x-total-bytes": String(mp4Buf.length),
+        "x-firsttake-ext": "mp4",
+      },
+      data: mp4Buf.subarray(mid),
+    });
+    expect(c1.status()).toBe(201);
+    expect((await c1.json()).complete).toBe(true);
+
+    // Friend still cannot fetch the newly uploaded chunked recording!
+    expect((await friendReq.get(`/api/projects/${ownerProj.id}/media`)).status()).toBe(404);
+
+    await friendCtx.close();
+  });
+
+  test("import matrix: MP4, MOV, WebM, portrait, no-audio, and corrupt rejection", async ({ page }) => {
     const consoleErrors = trackConsoleErrors(page);
+    await signInOwner(page);
+    const request = page.request;
 
     const cases = [
       { file: fixtures.mp4, name: "landscape.mp4", expectStatus: 201, expectRatio: "16:9", expectAudio: true },
@@ -201,6 +311,7 @@ test.describe.serial("Stage 2: end-to-end editor & export verification (temp dat
   });
 
   test("trash soft-delete & restore from Home UI", async ({ page }) => {
+    await signInOwner(page);
     await page.goto("/");
     const row = page.locator("tr", { hasText: "silent" });
     await row.getByRole("button", { name: "Move to trash" }).click();
@@ -215,6 +326,7 @@ test.describe.serial("Stage 2: end-to-end editor & export verification (temp dat
 
   test("record screen opens and saves a short take (fake camera/mic regression check)", async ({ page }) => {
     const consoleErrors = trackConsoleErrors(page);
+    await signInOwner(page);
     await page.goto("/start");
     await page.getByRole("button", { name: /Continue|Start|Plan|Record/i }).first().click();
     await page.waitForURL(/\/projects\/proj-[^/]+\/(plan|record|setup)/);
@@ -228,8 +340,10 @@ test.describe.serial("Stage 2: end-to-end editor & export verification (temp dat
     expect(consoleErrors.filter((e) => !/mediapipe|face_landmarker/i.test(e))).toEqual([]);
   });
 
-  test("full editor workflow, control checks, cloud consent, preview vs export parity, 4 ratios, SRT, viewports", async ({ page, request }) => {
+  test("full editor workflow, control checks, cloud consent, preview vs export parity, 4 ratios, SRT, viewports", async ({ page }) => {
     const consoleErrors = trackConsoleErrors(page);
+    await signInOwner(page);
+    const request = page.request;
 
     // Import fresh 6s landscape video with distinct testsrc visual + 440Hz tone.
     const imp = await request.post("/api/projects/import", {

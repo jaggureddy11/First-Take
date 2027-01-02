@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { CaptionLanguageSchema } from "@/lib/schemas/transcript";
-import { createJob } from "@/lib/server/jobs";
 import {
-  getProjectSourcePath,
-  readProject,
-  saveTranscript,
-} from "@/lib/server/project-store";
+  formatFriendlyServiceError,
+  getUserQuotaUsage,
+  readUserDictionary,
+  recordCaptionUsage,
+  requireProjectAccess,
+} from "@/lib/server/auth";
+import { enqueueJob } from "@/lib/server/jobs";
+import { getProjectSourcePath, saveTranscript } from "@/lib/server/project-store";
 import { SarvamTranscriber } from "@/lib/server/sarvam-transcriber";
 import { WhisperCppTranscriber } from "@/lib/server/whisper-transcriber";
 
@@ -23,12 +26,12 @@ const TranscribeBodySchema = z.object({
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(req: Request, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  const { user, project } = access;
+
   try {
-    const { id } = await ctx.params;
-    const project = readProject(id);
-    if (!project) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
     if (!project.sourceMedia) {
       return NextResponse.json({ error: "Record a video first before captioning." }, { status: 400 });
     }
@@ -38,34 +41,54 @@ export async function POST(req: Request, ctx: Ctx) {
       return NextResponse.json({ error: "Invalid transcription settings" }, { status: 400 });
     }
 
+    const estSec = Math.max(1, project.sourceMedia.durationMs / 1000);
+    const usage = getUserQuotaUsage(user);
+    if ((usage.captionSecondsUsed + estSec) / 60 > usage.monthlyCaptionMinutesLimit) {
+      return NextResponse.json(
+        {
+          error: `Monthly caption limit reached (${usage.captionMinutesUsed} / ${usage.monthlyCaptionMinutesLimit} min used).`,
+        },
+        { status: 429 },
+      );
+    }
+
     const sourcePath = getProjectSourcePath(id, project.sourceMedia.filename);
     const useSarvam = Boolean(process.env.SARVAM_API_KEY?.trim());
-    const job = createJob(id, "transcribe", "Preparing audio…");
-    const transcriber = useSarvam ? new SarvamTranscriber() : new WhisperCppTranscriber();
+    const userDict = parsed.data.applyDictionary ? readUserDictionary(user) : {};
 
-    void transcriber
-      .transcribe({
-        audioPath: sourcePath,
-        language: parsed.data.language,
-        tier: parsed.data.tier,
-        customWords: parsed.data.customWords,
-        applyDictionary: parsed.data.applyDictionary,
-        signal: job.signal,
-        onProgress: (pct, msg) => job.update(pct, msg),
-      })
-      .then((transcript) => {
-        saveTranscript(id, transcript);
-        job.complete({ transcript });
-      })
-      .catch((err) => {
-        job.fail(err);
-      });
-
-    return NextResponse.json({ jobId: job.id }, { status: 202 });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to start transcription" },
-      { status: 500 },
+    const job = enqueueJob(
+      id,
+      "transcribe",
+      "Queued for captions…",
+      async (handle) => {
+        try {
+          const transcriber = useSarvam ? new SarvamTranscriber() : new WhisperCppTranscriber();
+          const transcript = await transcriber.transcribe({
+            audioPath: sourcePath,
+            language: parsed.data.language,
+            tier: parsed.data.tier,
+            customWords: parsed.data.customWords,
+            applyDictionary: parsed.data.applyDictionary,
+            dictionary: userDict,
+            signal: handle.signal,
+            onProgress: (pct, msg) => handle.update(pct, msg),
+          });
+          saveTranscript(id, transcript);
+          if (transcript.words.length > 0 && useSarvam) {
+            recordCaptionUsage(user.id, transcript.audioDurationSec || estSec);
+          }
+          handle.complete({ transcript });
+        } catch (err) {
+          const friendly = formatFriendlyServiceError(err);
+          handle.fail(new Error(friendly.message));
+        }
+      },
+      user.id,
     );
+
+    return NextResponse.json({ jobId: job.id, status: job.status }, { status: 202 });
+  } catch (err) {
+    const friendly = formatFriendlyServiceError(err);
+    return NextResponse.json({ error: friendly.message }, { status: friendly.status });
   }
 }

@@ -197,6 +197,8 @@ export function createProject(input: {
   title?: string;
   format: ProjectFormat;
   aspectRatio?: AspectRatio;
+  ownerId?: string;
+  brand?: BrandKit;
 }): Project {
   ensureDir(getProjectsDir());
   const id = createProjectId();
@@ -211,6 +213,7 @@ export function createProject(input: {
   const project: Project = ProjectSchema.parse({
     version: 1,
     id,
+    ...(input.ownerId ? { ownerId: input.ownerId } : {}),
     title: input.title?.trim() || defaultTitle,
     format: input.format,
     status: "draft",
@@ -220,7 +223,7 @@ export function createProject(input: {
       cropOffsetY: 0.5,
       rotationDeg: 0,
     },
-    brand: getGlobalBrand(),
+    brand: input.brand ?? getGlobalBrand(),
     createdAtIso: now,
     updatedAtIso: now,
   });

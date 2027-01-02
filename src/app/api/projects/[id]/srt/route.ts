@@ -1,16 +1,18 @@
 import { NextResponse } from "next/server";
 import { buildCaptionCues, createDefaultEdl, formatSrt, resolveEdlEvents } from "@/lib/edl";
-import { readEdl, readProject, readTranscript } from "@/lib/server/project-store";
+import { requireProjectAccess } from "@/lib/server/auth";
+import { readEdl, readTranscript } from "@/lib/server/project-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(_req: Request, ctx: Ctx) {
+export async function GET(req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
-  const project = readProject(id);
-  if (!project) return NextResponse.json({ error: "Project not found" }, { status: 404 });
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  const project = access.project;
   const transcript = readTranscript(id);
   if (!transcript) return NextResponse.json({ error: "No captions yet" }, { status: 404 });
   const edl =

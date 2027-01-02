@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrandWordmark } from "@/components/brand-wordmark";
 import { opfsStorage } from "@/lib/opfs-storage";
@@ -48,7 +49,20 @@ function nextHref(project: Project): string {
 }
 
 export default function HomeLibraryPage() {
+  const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [user, setUser] = useState<{ id: string; name: string; email: string; role: "owner" | "member" } | null>(null);
+  const [usage, setUsage] = useState<{
+    captionMinutesUsed: number;
+    monthlyCaptionMinutesLimit: number;
+    storageBytesUsed: number;
+    storageLimitBytes: number;
+  } | null>(null);
+  const [showInvites, setShowInvites] = useState(false);
+  const [invites, setInvites] = useState<Array<{ code: string; emailHint?: string; expiresAtIso: string; usedBy?: string }>>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteMinutes, setInviteMinutes] = useState(60);
+  const [inviteStorageGb, setInviteStorageGb] = useState(5);
   const [trashItems, setTrashItems] = useState<
     Array<{ id: string; title: string; deletedAtIso: string; expiresAtIso: string; bytes: number }>
   >([]);
@@ -68,10 +82,33 @@ export default function HomeLibraryPage() {
     setLoading(true);
     setError(null);
     try {
+      const meRes = await fetch("/api/auth/me", { cache: "no-store" });
+      if (meRes.ok) {
+        const me = (await meRes.json()) as {
+          user: { id: string; name: string; email: string; role: "owner" | "member" } | null;
+          usage: {
+            captionMinutesUsed: number;
+            monthlyCaptionMinutesLimit: number;
+            storageBytesUsed: number;
+            storageLimitBytes: number;
+          } | null;
+        };
+        if (!me.user) {
+          router.replace("/login");
+          return;
+        }
+        setUser(me.user);
+        setUsage(me.usage);
+      }
+
       const [res, trashRes] = await Promise.all([
         fetch("/api/projects", { cache: "no-store" }),
         fetch("/api/trash", { cache: "no-store" }),
       ]);
+      if (res.status === 401) {
+        router.replace("/login");
+        return;
+      }
       if (!res.ok) throw new Error(`Could not load projects (${res.status})`);
       const data = (await res.json()) as { projects: Project[] };
       setProjects(data.projects);
@@ -86,7 +123,48 @@ export default function HomeLibraryPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [router]);
+
+  const loadInvites = async () => {
+    const res = await fetch("/api/auth/invites", { cache: "no-store" });
+    if (res.ok) {
+      const d = (await res.json()) as {
+        invites?: Array<{ code: string; emailHint?: string; expiresAtIso: string; usedBy?: string }>;
+      };
+      setInvites(d.invites ?? []);
+    }
+  };
+
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch("/api/auth/invites", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...(inviteEmail.trim() ? { emailHint: inviteEmail.trim() } : {}),
+        monthlyCaptionMinutesLimit: inviteMinutes,
+        storageLimitGb: inviteStorageGb,
+      }),
+    });
+    if (res.ok) {
+      setInviteEmail("");
+      await loadInvites();
+      setNotice("Invite created. Share the link with your friend.");
+    }
+  };
+
+  const handleRevokeInvite = async (code: string) => {
+    const res = await fetch(`/api/auth/invites?code=${encodeURIComponent(code)}`, {
+      method: "DELETE",
+    });
+    if (res.ok) await loadInvites();
+  };
+
+  const handleSignOut = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.replace("/login");
+    router.refresh();
+  };
 
   useEffect(() => {
     void loadLibrary();
@@ -262,6 +340,19 @@ export default function HomeLibraryPage() {
             <span className="text-xs text-[var(--muted-light)]">Local video studio</span>
           </div>
           <div className="flex items-center gap-2">
+            {user?.role === "owner" && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showInvites;
+                  setShowInvites(next);
+                  if (next) void loadInvites();
+                }}
+                className="rounded border border-[var(--line-light)] px-3 py-2 text-xs font-medium text-[var(--muted-light)] hover:text-[var(--text-light)]"
+              >
+                Invites
+              </button>
+            )}
             <button
               type="button"
               disabled={Boolean(importing)}
@@ -276,6 +367,15 @@ export default function HomeLibraryPage() {
             >
               New project
             </Link>
+            {user && (
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="rounded px-2 py-2 text-xs text-[var(--muted-light)] hover:text-[var(--text-light)]"
+              >
+                Sign out
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -343,14 +443,110 @@ export default function HomeLibraryPage() {
           </section>
         )}
 
-        <div className="flex items-end justify-between">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
             <p className="mt-1 text-sm text-[var(--muted-light)]">
-              Everything stays on this computer. No account, no API key required.
+              {user ? `Signed in as ${user.name}. Your videos and dictionary are private to your account.` : "Your private video workspace."}
             </p>
           </div>
+          {usage && (
+            <div className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-3 py-1.5 text-xs tabular-nums text-[var(--muted-light)]">
+              Captions: <span className="font-medium text-[var(--text-light)]">{usage.captionMinutesUsed}</span> / {usage.monthlyCaptionMinutesLimit} min · Storage:{" "}
+              <span className="font-medium text-[var(--text-light)]">{formatBytes(usage.storageBytesUsed)}</span> / {formatBytes(usage.storageLimitBytes)}
+            </div>
+          )}
         </div>
+
+        {showInvites && user?.role === "owner" && (
+          <section className="space-y-3 rounded border border-[var(--line-light)] bg-[var(--surface-light)] p-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Invite friends (single-use, 7-day expiry)</h2>
+              <button
+                type="button"
+                onClick={() => setShowInvites(false)}
+                className="text-[var(--muted-light)] hover:text-[var(--text-light)]"
+              >
+                Close
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleCreateInvite(e)} className="flex flex-wrap items-end gap-2">
+              <label className="space-y-0.5">
+                <span className="block text-[var(--muted-light)]">Email (optional)</span>
+                <input
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="friend@example.com"
+                  className="rounded border border-[var(--line-light)] bg-[var(--bg-light)] px-2.5 py-1.5"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="block text-[var(--muted-light)]">Caption min/mo</span>
+                <input
+                  type="number"
+                  min={5}
+                  max={2000}
+                  value={inviteMinutes}
+                  onChange={(e) => setInviteMinutes(Number(e.target.value) || 60)}
+                  className="w-24 rounded border border-[var(--line-light)] bg-[var(--bg-light)] px-2.5 py-1.5"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="block text-[var(--muted-light)]">Storage (GB)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={inviteStorageGb}
+                  onChange={(e) => setInviteStorageGb(Number(e.target.value) || 5)}
+                  className="w-20 rounded border border-[var(--line-light)] bg-[var(--bg-light)] px-2.5 py-1.5"
+                />
+              </label>
+              <button
+                type="submit"
+                className="rounded bg-[var(--text-light)] px-3 py-1.5 font-medium text-[var(--surface-light)]"
+              >
+                Create invite
+              </button>
+            </form>
+            {invites.length > 0 && (
+              <div className="divide-y divide-[var(--line-light)] border-t border-[var(--line-light)] pt-2">
+                {invites.map((inv) => (
+                  <div key={inv.code} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                    <div className="font-mono text-[11px]">
+                      <span>{inv.code}</span>
+                      {inv.emailHint && <span className="ml-2 text-[var(--muted-light)]">({inv.emailHint})</span>}
+                      {inv.usedBy && <span className="ml-2 text-[var(--muted-light)]">· used</span>}
+                    </div>
+                    {!inv.usedBy && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const link = `${window.location.origin}/login?invite=${encodeURIComponent(inv.code)}`;
+                            void navigator.clipboard?.writeText(link);
+                            setNotice(`Copied invite link for ${inv.code}`);
+                          }}
+                          className="rounded border border-[var(--line-light)] px-2 py-0.5"
+                        >
+                          Copy link
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeInvite(inv.code)}
+                          className="text-[var(--muted-light)] hover:text-[var(--text-light)]"
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {loading && (
           <div className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] p-10 text-center text-sm text-[var(--muted-light)]">

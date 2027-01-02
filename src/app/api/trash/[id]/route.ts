@@ -1,14 +1,30 @@
 import { NextResponse } from "next/server";
-import { permanentlyDeleteFromTrash, restoreProjectFromTrash } from "@/lib/server/project-store";
+import { requireUser } from "@/lib/server/auth";
+import {
+  permanentlyDeleteFromTrash,
+  readTrashMeta,
+  restoreProjectFromTrash,
+} from "@/lib/server/project-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function POST(_req: Request, ctx: Ctx) {
+function canAccessTrash(user: { id: string; role: string }, meta: { ownerId?: string } | null): boolean {
+  if (!meta) return false;
+  return meta.ownerId ? meta.ownerId === user.id : user.role === "owner";
+}
+
+export async function POST(req: Request, ctx: Ctx) {
+  const auth = requireUser(req);
+  if ("response" in auth) return auth.response;
   try {
     const { id } = await ctx.params;
+    const meta = readTrashMeta(id);
+    if (!canAccessTrash(auth.user, meta)) {
+      return NextResponse.json({ error: "Trashed project not found" }, { status: 404 });
+    }
     const project = restoreProjectFromTrash(id);
     if (!project) {
       return NextResponse.json({ error: "Trashed project not found" }, { status: 404 });
@@ -22,9 +38,15 @@ export async function POST(_req: Request, ctx: Ctx) {
   }
 }
 
-export async function DELETE(_req: Request, ctx: Ctx) {
+export async function DELETE(req: Request, ctx: Ctx) {
+  const auth = requireUser(req);
+  if ("response" in auth) return auth.response;
   try {
     const { id } = await ctx.params;
+    const meta = readTrashMeta(id);
+    if (!canAccessTrash(auth.user, meta)) {
+      return NextResponse.json({ error: "Trashed project not found" }, { status: 404 });
+    }
     const deleted = permanentlyDeleteFromTrash(id);
     if (!deleted) {
       return NextResponse.json({ error: "Trashed project not found" }, { status: 404 });

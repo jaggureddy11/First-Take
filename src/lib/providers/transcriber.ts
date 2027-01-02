@@ -8,6 +8,7 @@ export interface TranscribeOptions {
   tier: TranscriberTier;
   customWords?: string[];
   applyDictionary?: boolean;
+  dictionary?: Record<string, string>;
   signal?: AbortSignal;
   onProgress?: (percent: number, message: string) => void;
 }

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { formatFriendlyServiceError, requireProjectAccess } from "@/lib/server/auth";
 import { SarvamPlanner } from "@/lib/server/sarvam-planner";
-import { readProject, saveProject } from "@/lib/server/project-store";
+import { saveProject } from "@/lib/server/project-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,12 +15,11 @@ const PlanBodySchema = z.object({
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(req: Request, ctx: Ctx) {
+  const { id } = await ctx.params;
+  const access = requireProjectAccess(req, id);
+  if ("response" in access) return access.response;
+  const project = access.project;
   try {
-    const { id } = await ctx.params;
-    const project = readProject(id);
-    if (!project) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
     let body: unknown;
     try {
       body = await req.json();
@@ -56,9 +56,7 @@ export async function POST(req: Request, ctx: Ctx) {
       elapsedMs: out.elapsedMs,
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Could not generate outline" },
-      { status: 503 },
-    );
+    const friendly = formatFriendlyServiceError(err);
+    return NextResponse.json({ error: friendly.message }, { status: friendly.status === 500 ? 503 : friendly.status });
   }
 }

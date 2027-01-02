@@ -1,11 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { DATA_ROOT } from "@/lib/server/project-store";
+import { getDictionaryPath, writeJsonAtomic } from "@/lib/server/project-store";
 import { readCustomDictionary } from "@/lib/server/whisper-transcriber";
-
-const DICTIONARY_PATH = path.join(DATA_ROOT, "dictionary.json");
 
 const PatchDictionarySchema = z.object({
   from: z.string().min(1).max(120),
@@ -37,7 +33,6 @@ export async function POST(req: Request) {
     dict[key] = val;
   }
 
-  fs.mkdirSync(DATA_ROOT, { recursive: true });
-  fs.writeFileSync(DICTIONARY_PATH, JSON.stringify(dict, null, 2), "utf8");
+  writeJsonAtomic(getDictionaryPath(), dict);
   return NextResponse.json({ dictionary: dict });
 }

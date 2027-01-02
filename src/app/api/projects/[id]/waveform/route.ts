@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import { getProjectDir, readProject } from "@/lib/server/project-store";
+import { getProjectDir, readProject, writeJsonAtomic } from "@/lib/server/project-store";
 
 const execFileAsync = promisify(execFile);
 
@@ -85,7 +85,7 @@ export async function GET(
     }
 
     const peaks = rawPeaks.map((p) => Number((p / globalMax).toFixed(3)));
-    fs.writeFileSync(cachePath, JSON.stringify({ peaks }), "utf8");
+    writeJsonAtomic(cachePath, { peaks });
     return NextResponse.json({ peaks, bins: peaks.length });
   } catch (err) {
     return NextResponse.json(

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { UpdateProjectInputSchema } from "@/lib/schemas/project";
 import {
-  deleteProject,
+  moveProjectToTrash,
   readEdl,
   readProject,
   readTranscript,
@@ -82,14 +82,14 @@ export async function PATCH(req: Request, ctx: Ctx) {
 export async function DELETE(_req: Request, ctx: Ctx) {
   try {
     const { id } = await ctx.params;
-    const deleted = deleteProject(id);
-    if (!deleted) {
+    const meta = moveProjectToTrash(id);
+    if (!meta) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, trashed: true, expiresAtIso: meta.expiresAtIso });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Could not delete project" },
+      { error: err instanceof Error ? err.message : "Could not move project to trash" },
       { status: 400 },
     );
   }

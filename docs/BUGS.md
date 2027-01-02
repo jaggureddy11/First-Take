@@ -46,3 +46,17 @@ Reproduced against `.firsttake-data/projects/proj-20261230100645-fe15f5` (`"Reel
   - `@tscaps/engine` (`MIT`) is **browser-only** (*"The engine does not run in Node"*) and depends on `@huggingface/transformers@^4.2.0` + `onnxruntime-web@^1.27.0`. Using it for export would require WebCodecs in-browser AAC encoding (which pulls the banned LGPL `@mediabunny/aac-encoder`) or Opus without our verified FFmpeg `-14 LUFS` H.264 High + AAC-LC pipeline.
   - However, `tscaps/presets/` (`MIT`, commit `2e9b24e73d3651a11673ec4e99675c87bd30a4d3`) has zero banned deps and zero `gsap`/`sharp` — ideal CSS caption & graphic design patterns to bring into our **single shared HTML/CSS/SVG composition renderer** (`src/lib/composition/templates.ts`).
   - `tscaps/apps/studio` (`AGPL-3.0`) is **strictly excluded**.
+
+## B7. Vanished projects & non-atomic JSON writes (Critical — Stage 1 Fixed)
+- **Steps:** Audit earlier disappearance of `proj-20261230100645-fe15f5` / `proj-20261230085611-0b6835` (and later `proj-20261230182855-1a5cae` / `proj-20261230183427-31a0fc`) from `.firsttake-data/projects/`.
+- **Root causes found:**
+  1. `deleteProject(id)` in `src/lib/server/project-store.ts` ran `fs.rmSync(dir, { recursive: true, force: true })` immediately with zero trash/recovery window.
+  2. Earlier smoke-test scripts ran directly against the live `.firsttake-data/` directory instead of an isolated temporary `FIRSTTAKE_DATA_DIR`.
+  3. `src/app/api/dictionary/route.ts`, `waveform/route.ts`, and `assets/route.ts` wrote files with plain `fs.writeFileSync` (not atomic/fsynced), and `whisper-transcriber.ts` / `dictionary/route.ts` computed `DATA_ROOT` at module import time rather than dynamically.
+- **Note on exact deletion event:** Transcript audit (`transcript_full.jsonl`) confirmed `proj-20261230100645-fe15f5` existed at `2026-12-30T17:58Z` (`L2120`); no agent tool called `DELETE` on `fe15f5` or `0b6835` (`L2156` only deleted its own newly created test IDs `$ID1`/`$ID2`). Any UI delete or external delete permanently erased files instantly because of `fs.rmSync`.
+- **Fix (Stage 1):**
+  - Replaced hard delete with 7-day Trash (`moveProjectToTrash`, `restoreProjectFromTrash`, `purgeExpiredTrash`, `/api/trash`, `/api/trash/[id]`, and Trash drawer on `/`).
+  - Converted all JSON/asset writes to `writeFileAtomic` / `writeJsonAtomic` (`fsyncSync` + rename + best-effort dir `fsyncSync`).
+  - Added dynamic `getDataRoot()` / `getProjectsDir()` / `getTrashDir()` / `getDictionaryPath()` getters so tests can always isolate via `FIRSTTAKE_DATA_DIR`.
+  - Added `scripts/backup.mjs` (`pnpm backup`) and `scripts/restore.mjs` (`pnpm restore`) with SHA-256 checksum verification, path-traversal checks, staging validation, and `--force` safety backup.
+  - Verified in isolated temp dir (`tests/unit/project-store.test.ts`); real `.firsttake-data/projects/proj-20270101120611-56dc59` and `dictionary.json` untouched.

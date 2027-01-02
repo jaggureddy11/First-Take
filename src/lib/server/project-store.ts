@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { z } from "zod";
 import { DEFAULT_BRAND_KIT, BrandKitSchema, type BrandKit } from "@/lib/schemas/brand";
 import { EdlSchema, type Edl } from "@/lib/schemas/edl";
 import {
@@ -18,17 +19,113 @@ import type { AspectRatio } from "@/lib/framing";
 
 const execFileAsync = promisify(execFile);
 
-export const DATA_ROOT = path.resolve(
-  process.cwd(),
-  process.env.FIRSTTAKE_DATA_DIR || ".firsttake-data",
-);
-export const PROJECTS_DIR = path.join(DATA_ROOT, "projects");
-export const GLOBAL_BRAND_PATH = path.join(DATA_ROOT, "brand.json");
-export const GLOBAL_BRAND_ASSETS_DIR = path.join(DATA_ROOT, "brand-assets");
+export const TRASH_RETENTION_DAYS = 7;
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+export function getDataRoot(): string {
+  return path.resolve(process.cwd(), process.env.FIRSTTAKE_DATA_DIR || ".firsttake-data");
+}
+export function getProjectsDir(): string {
+  return path.join(getDataRoot(), "projects");
+}
+export function getTrashDir(): string {
+  return path.join(getDataRoot(), "trash");
+}
+export function getGlobalBrandPath(): string {
+  return path.join(getDataRoot(), "brand.json");
+}
+export function getGlobalBrandAssetsDir(): string {
+  return path.join(getDataRoot(), "brand-assets");
+}
+export function getDictionaryPath(): string {
+  return path.join(getDataRoot(), "dictionary.json");
+}
+
+// Legacy snapshots kept for compatibility; prefer getters above so tests can swap FIRSTTAKE_DATA_DIR.
+export const DATA_ROOT = getDataRoot();
+export const PROJECTS_DIR = getProjectsDir();
+export const GLOBAL_BRAND_PATH = getGlobalBrandPath();
+export const GLOBAL_BRAND_ASSETS_DIR = getGlobalBrandAssetsDir();
 export const MODELS_DIR = path.resolve(process.cwd(), process.env.FIRSTTAKE_MODELS_DIR || "models");
+
+export const TrashMetaSchema = z.object({
+  id: ProjectIdSchema,
+  title: z.string(),
+  deletedAtIso: z.string(),
+  expiresAtIso: z.string(),
+  bytes: z.number().int().min(0),
+  ownerId: z.string().optional(),
+});
+export type TrashMeta = z.infer<typeof TrashMetaSchema>;
 
 function ensureDir(dir: string): void {
   fs.mkdirSync(dir, { recursive: true });
+}
+
+function getDirSizeBytes(dir: string): number {
+  let total = 0;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) total += getDirSizeBytes(full);
+      else if (entry.isFile()) total += fs.statSync(full).size;
+    }
+  } catch {
+    return total;
+  }
+  return total;
+}
+
+function fsyncDirBestEffort(dir: string): void {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(dir, "r");
+    fs.fsyncSync(fd);
+  } catch {
+    // Some filesystems do not support directory fsync.
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error on read-only dir fd.
+      }
+    }
+  }
+}
+
+export function writeFileAtomic(filePath: string, data: Buffer | string): void {
+  const dir = path.dirname(filePath);
+  ensureDir(dir);
+  const tmp = `${filePath}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(tmp, "w");
+    if (typeof data === "string") {
+      fs.writeFileSync(fd, data, "utf8");
+    } else {
+      fs.writeFileSync(fd, data);
+    }
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(tmp, filePath);
+    fsyncDirBestEffort(dir);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error.
+      }
+    }
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+export function writeJsonAtomic(filePath: string, data: unknown): void {
+  writeFileAtomic(filePath, JSON.stringify(data, null, 2));
 }
 
 function assertValidProjectId(id: string): string {
@@ -46,8 +143,19 @@ export function sanitizeFilename(name: string): string {
 
 export function getProjectDir(id: string): string {
   const safeId = assertValidProjectId(id);
-  const resolved = path.resolve(PROJECTS_DIR, safeId);
-  if (!resolved.startsWith(PROJECTS_DIR + path.sep)) {
+  const projectsDir = getProjectsDir();
+  const resolved = path.resolve(projectsDir, safeId);
+  if (!resolved.startsWith(projectsDir + path.sep)) {
+    throw new Error("Path traversal blocked");
+  }
+  return resolved;
+}
+
+export function getTrashProjectDir(id: string): string {
+  const safeId = assertValidProjectId(id);
+  const trashDir = getTrashDir();
+  const resolved = path.resolve(trashDir, safeId);
+  if (!resolved.startsWith(trashDir + path.sep)) {
     throw new Error("Path traversal blocked");
   }
   return resolved;
@@ -61,17 +169,11 @@ export function getProjectExportsDir(id: string): string {
   return path.join(getProjectDir(id), "exports");
 }
 
-function writeJsonAtomic(filePath: string, data: unknown): void {
-  ensureDir(path.dirname(filePath));
-  const tmp = `${filePath}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
-  fs.renameSync(tmp, filePath);
-}
-
 export function getGlobalBrand(): BrandKit {
   try {
-    if (!fs.existsSync(GLOBAL_BRAND_PATH)) return DEFAULT_BRAND_KIT;
-    const raw = JSON.parse(fs.readFileSync(GLOBAL_BRAND_PATH, "utf8"));
+    const brandPath = getGlobalBrandPath();
+    if (!fs.existsSync(brandPath)) return DEFAULT_BRAND_KIT;
+    const raw = JSON.parse(fs.readFileSync(brandPath, "utf8"));
     const parsed = BrandKitSchema.safeParse(raw);
     return parsed.success ? parsed.data : DEFAULT_BRAND_KIT;
   } catch {
@@ -81,7 +183,7 @@ export function getGlobalBrand(): BrandKit {
 
 export function saveGlobalBrand(brand: BrandKit): BrandKit {
   const parsed = BrandKitSchema.parse(brand);
-  writeJsonAtomic(GLOBAL_BRAND_PATH, parsed);
+  writeJsonAtomic(getGlobalBrandPath(), parsed);
   return parsed;
 }
 
@@ -96,7 +198,7 @@ export function createProject(input: {
   format: ProjectFormat;
   aspectRatio?: AspectRatio;
 }): Project {
-  ensureDir(PROJECTS_DIR);
+  ensureDir(getProjectsDir());
   const id = createProjectId();
   const now = new Date().toISOString();
   const ratio: AspectRatio =
@@ -134,7 +236,7 @@ export function createProject(input: {
   for (const slot of slots) {
     const asset = syncedBrand[slot];
     if (!asset) continue;
-    const globalFile = path.join(GLOBAL_BRAND_ASSETS_DIR, sanitizeFilename(asset.filename));
+    const globalFile = path.join(getGlobalBrandAssetsDir(), sanitizeFilename(asset.filename));
     const localFile = path.join(getProjectAssetsDir(id), sanitizeFilename(asset.filename));
     if (fs.existsSync(globalFile)) {
       fs.copyFileSync(globalFile, localFile);
@@ -148,8 +250,9 @@ export function createProject(input: {
 }
 
 export function listProjects(): Project[] {
-  if (!fs.existsSync(PROJECTS_DIR)) return [];
-  const entries = fs.readdirSync(PROJECTS_DIR, { withFileTypes: true });
+  const projectsDir = getProjectsDir();
+  if (!fs.existsSync(projectsDir)) return [];
+  const entries = fs.readdirSync(projectsDir, { withFileTypes: true });
   const projects: Project[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -181,8 +284,156 @@ export function saveProject(project: Project): Project {
   return updated;
 }
 
+function moveDirSafe(src: string, dest: string): void {
+  ensureDir(path.dirname(dest));
+  try {
+    fs.renameSync(src, dest);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "EXDEV") {
+      fs.cpSync(src, dest, { recursive: true });
+      fs.rmSync(src, { recursive: true, force: true });
+    } else {
+      throw err;
+    }
+  }
+}
+
+/**
+ * Moves a project into the 7-day trash so accidental deletes can be restored.
+ * Source recordings, edits, and exports are preserved intact until expiration.
+ */
+export function moveProjectToTrash(id: string, ownerId?: string): TrashMeta | null {
+  const src = getProjectDir(id);
+  if (!fs.existsSync(src)) return null;
+  const project = readProject(id);
+  const nowMs = Date.now();
+  const meta: TrashMeta = TrashMetaSchema.parse({
+    id: assertValidProjectId(id),
+    title: project?.title || id,
+    deletedAtIso: new Date(nowMs).toISOString(),
+    expiresAtIso: new Date(nowMs + TRASH_RETENTION_MS).toISOString(),
+    bytes: getDirSizeBytes(src),
+    ...(ownerId ? { ownerId } : {}),
+  });
+
+  const dest = getTrashProjectDir(id);
+  // Handle rare ID collision inside trash by clearing only the exact same ID if already expired/present.
+  if (fs.existsSync(dest)) {
+    fs.rmSync(dest, { recursive: true, force: true });
+  }
+  moveDirSafe(src, dest);
+  writeJsonAtomic(path.join(dest, ".trash-meta.json"), meta);
+  fsyncDirBestEffort(getProjectsDir());
+  return meta;
+}
+
+/** Soft-delete alias: always routes through the 7-day trash. */
 export function deleteProject(id: string): boolean {
+  return moveProjectToTrash(id) !== null;
+}
+
+/**
+ * Removes an incomplete project stub created during a rejected upload/import.
+ * Never call this on established user projects — use moveProjectToTrash instead.
+ */
+export function discardIncompleteProject(id: string): boolean {
   const dir = getProjectDir(id);
+  if (!fs.existsSync(dir)) return false;
+  fs.rmSync(dir, { recursive: true, force: true });
+  return true;
+}
+
+export function purgeExpiredTrash(nowMs = Date.now()): number {
+  const trashDir = getTrashDir();
+  if (!fs.existsSync(trashDir)) return 0;
+  let purged = 0;
+  for (const entry of fs.readdirSync(trashDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (!ProjectIdSchema.safeParse(entry.name).success) continue;
+    const itemDir = path.join(trashDir, entry.name);
+    const metaPath = path.join(itemDir, ".trash-meta.json");
+    if (!fs.existsSync(metaPath)) continue;
+    try {
+      const meta = TrashMetaSchema.safeParse(JSON.parse(fs.readFileSync(metaPath, "utf8")));
+      if (!meta.success) continue;
+      const expMs = Date.parse(meta.data.expiresAtIso);
+      if (Number.isFinite(expMs) && nowMs >= expMs) {
+        fs.rmSync(itemDir, { recursive: true, force: true });
+        purged += 1;
+      }
+    } catch {
+      // Never delete entries whose metadata cannot be safely parsed.
+    }
+  }
+  return purged;
+}
+
+export function listTrashProjects(nowMs = Date.now()): TrashMeta[] {
+  purgeExpiredTrash(nowMs);
+  const trashDir = getTrashDir();
+  if (!fs.existsSync(trashDir)) return [];
+  const items: TrashMeta[] = [];
+  for (const entry of fs.readdirSync(trashDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (!ProjectIdSchema.safeParse(entry.name).success) continue;
+    const itemDir = path.join(trashDir, entry.name);
+    const metaPath = path.join(itemDir, ".trash-meta.json");
+    try {
+      if (fs.existsSync(metaPath)) {
+        const parsed = TrashMetaSchema.safeParse(JSON.parse(fs.readFileSync(metaPath, "utf8")));
+        if (parsed.success) {
+          items.push(parsed.data);
+          continue;
+        }
+      }
+      // Fallback if metadata was missing: never hide recoverable projects.
+      const projPath = path.join(itemDir, "project.json");
+      const rawTitle = fs.existsSync(projPath)
+        ? String((JSON.parse(fs.readFileSync(projPath, "utf8")) as { title?: string }).title || entry.name)
+        : entry.name;
+      const stat = fs.statSync(itemDir);
+      items.push({
+        id: entry.name,
+        title: rawTitle,
+        deletedAtIso: stat.mtime.toISOString(),
+        expiresAtIso: new Date(stat.mtimeMs + TRASH_RETENTION_MS).toISOString(),
+        bytes: getDirSizeBytes(itemDir),
+      });
+    } catch {
+      // Skip unreadable entry without deleting it.
+    }
+  }
+  items.sort((a, b) => b.deletedAtIso.localeCompare(a.deletedAtIso));
+  return items;
+}
+
+export function readTrashMeta(id: string): TrashMeta | null {
+  try {
+    const metaPath = path.join(getTrashProjectDir(id), ".trash-meta.json");
+    if (!fs.existsSync(metaPath)) return null;
+    const parsed = TrashMetaSchema.safeParse(JSON.parse(fs.readFileSync(metaPath, "utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function restoreProjectFromTrash(id: string): Project | null {
+  const src = getTrashProjectDir(id);
+  if (!fs.existsSync(src)) return null;
+  const dest = getProjectDir(id);
+  if (fs.existsSync(dest)) {
+    throw new Error("A project with this ID already exists.");
+  }
+  moveDirSafe(src, dest);
+  fs.rmSync(path.join(dest, ".trash-meta.json"), { force: true });
+  fsyncDirBestEffort(getProjectsDir());
+  return readProject(id);
+}
+
+export function permanentlyDeleteFromTrash(id: string): boolean {
+  const dir = getTrashProjectDir(id);
   if (!fs.existsSync(dir)) return false;
   fs.rmSync(dir, { recursive: true, force: true });
   return true;

@@ -49,6 +49,11 @@ function nextHref(project: Project): string {
 
 export default function HomeLibraryPage() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [trashItems, setTrashItems] = useState<
+    Array<{ id: string; title: string; deletedAtIso: string; expiresAtIso: string; bytes: number }>
+  >([]);
+  const [confirmTrashDeleteId, setConfirmTrashDeleteId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [recoverable, setRecoverable] = useState<RecoverableSessionSummary[]>([]);
@@ -63,10 +68,19 @@ export default function HomeLibraryPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/projects", { cache: "no-store" });
+      const [res, trashRes] = await Promise.all([
+        fetch("/api/projects", { cache: "no-store" }),
+        fetch("/api/trash", { cache: "no-store" }),
+      ]);
       if (!res.ok) throw new Error(`Could not load projects (${res.status})`);
       const data = (await res.json()) as { projects: Project[] };
       setProjects(data.projects);
+      if (trashRes.ok) {
+        const td = (await trashRes.json()) as {
+          items?: Array<{ id: string; title: string; deletedAtIso: string; expiresAtIso: string; bytes: number }>;
+        };
+        setTrashItems(td.items ?? []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load projects.");
     } finally {
@@ -109,6 +123,24 @@ export default function HomeLibraryPage() {
     const res = await fetch(`/api/projects/${id}`, { method: "DELETE" });
     if (res.ok) {
       setConfirmDeleteId(null);
+      setNotice("Moved to trash. You can restore it for 7 days.");
+      await loadLibrary();
+    }
+  };
+
+  const handleRestore = async (id: string) => {
+    const res = await fetch(`/api/trash/${id}`, { method: "POST" });
+    if (res.ok) {
+      setNotice("Project restored from trash.");
+      await loadLibrary();
+    }
+  };
+
+  const handlePermanentDelete = async (id: string) => {
+    const res = await fetch(`/api/trash/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setConfirmTrashDeleteId(null);
+      setNotice("Project permanently deleted.");
       await loadLibrary();
     }
   };
@@ -249,6 +281,21 @@ export default function HomeLibraryPage() {
       </header>
 
       <main className="mx-auto max-w-5xl px-6 py-10 space-y-6">
+        {notice && (
+          <div
+            role="status"
+            className="flex items-center justify-between rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-4 py-2.5 text-xs text-[var(--text-light)]"
+          >
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-[var(--muted-light)] hover:text-[var(--text-light)]"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {importing && (
           <section
             aria-live="polite"
@@ -412,7 +459,7 @@ export default function HomeLibraryPage() {
                     <td className="px-4 py-3 text-right">
                       {confirmDeleteId === p.id ? (
                         <div className="inline-flex items-center gap-2 text-xs">
-                          <span className="text-[var(--muted-light)]">Delete?</span>
+                          <span className="text-[var(--muted-light)]">Move to trash (7 days)?</span>
                           <button
                             type="button"
                             onClick={() => void handleDelete(p.id)}
@@ -459,7 +506,7 @@ export default function HomeLibraryPage() {
                             onClick={() => setConfirmDeleteId(p.id)}
                             className="text-[var(--muted-light)] hover:text-[var(--text-light)]"
                           >
-                            Delete
+                            Move to trash
                           </button>
                         </div>
                       )}
@@ -469,6 +516,61 @@ export default function HomeLibraryPage() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {!loading && !error && trashItems.length > 0 && (
+          <details className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-4 py-3 text-sm">
+            <summary className="cursor-pointer select-none font-medium text-[var(--muted-light)] hover:text-[var(--text-light)]">
+              Trash ({trashItems.length}) · kept for 7 days
+            </summary>
+            <div className="mt-3 divide-y divide-[var(--line-light)] border-t border-[var(--line-light)]">
+              {trashItems.map((item) => (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs">
+                  <div>
+                    <p className="font-medium text-[var(--text-light)]">{item.title}</p>
+                    <p className="text-[var(--muted-light)]">
+                      Deleted {formatDate(item.deletedAtIso)} · expires {formatDate(item.expiresAtIso)} · {formatBytes(item.bytes)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleRestore(item.id)}
+                      className="rounded border border-[var(--line-light)] px-2.5 py-1 font-medium text-[var(--text-light)] hover:bg-[var(--bg-light)]"
+                    >
+                      Restore
+                    </button>
+                    {confirmTrashDeleteId === item.id ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handlePermanentDelete(item.id)}
+                          className="rounded bg-[var(--text-light)] px-2 py-1 font-medium text-[var(--surface-light)]"
+                        >
+                          Delete forever
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmTrashDeleteId(null)}
+                          className="text-[var(--muted-light)] hover:text-[var(--text-light)]"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmTrashDeleteId(item.id)}
+                        className="text-[var(--muted-light)] hover:text-[var(--text-light)]"
+                      >
+                        Delete forever
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </details>
         )}
       </main>
 

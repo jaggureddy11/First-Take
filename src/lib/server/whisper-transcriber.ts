@@ -15,15 +15,14 @@ import {
   type TranscriptPause,
   type TranscriptWord,
 } from "@/lib/schemas/transcript";
-import { DATA_ROOT, MODELS_DIR } from "@/lib/server/project-store";
+import { getDictionaryPath, MODELS_DIR } from "@/lib/server/project-store";
 import { findExecutable, WHISPER_MODELS } from "@/lib/server/tools";
-
-const DICTIONARY_PATH = path.join(DATA_ROOT, "dictionary.json");
 
 export function readCustomDictionary(): Record<string, string> {
   try {
-    if (!fs.existsSync(DICTIONARY_PATH)) return {};
-    const parsed = JSON.parse(fs.readFileSync(DICTIONARY_PATH, "utf8")) as unknown;
+    const dictionaryPath = getDictionaryPath();
+    if (!fs.existsSync(dictionaryPath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(dictionaryPath, "utf8")) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed)) {

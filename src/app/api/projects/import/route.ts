@@ -9,7 +9,7 @@ import { createDefaultEdl } from "@/lib/edl";
 import type { AspectRatio } from "@/lib/framing";
 import {
   createProject,
-  deleteProject,
+  discardIncompleteProject,
   getProjectSourcePath,
   readProject,
   saveEdl,
@@ -279,7 +279,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ project: readProject(updated.id) }, { status: 201 });
   } catch (err) {
     if (uploadTmpPath) fs.rmSync(uploadTmpPath, { force: true });
-    if (createdProjectId) deleteProject(createdProjectId);
+    if (createdProjectId) discardIncompleteProject(createdProjectId);
 
     const msg = err instanceof Error ? err.message : String(err);
     if (msg === "FILE_TOO_LARGE") {

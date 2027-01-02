@@ -1,8 +1,16 @@
 # Progress — `firsttake` (`docs/GOAL.md`)
 
-**Updated:** 30 December 2026
-**Current Stage:** `/edit` refined and verified live at `http://127.0.0.1:3000` (zero model names visible in UI).
-**Active Baseline:** `main` (verified `pnpm typecheck`, `9/9` files / `76/76` unit tests, `check:licenses` `90` pkgs, `next build` without `sharp`)
+**Updated:** 2 January 2027
+**Current Stage:** `docs/PRODUCTION.md` Stage 1 complete (data protection, 7-day trash, atomic writes, backup/restore). Next: Stage 2 (Playwright real-Chrome editor proof).
+**Active Baseline:** `main` (verified `pnpm typecheck`, `10/10` files / `81/81` unit tests, `check:licenses` `90` pkgs, `next build` without `sharp`)
+
+## `docs/PRODUCTION.md` Checklist
+- [x] **Stage 1 — Protect data:** Audited vanished projects (`docs/BUGS.md` `B7`: `fs.rmSync` hard delete + live-dir smoke tests + non-atomic dictionary/waveform writes). Added 7-day Trash (`moveProjectToTrash` / `restoreProjectFromTrash` / `purgeExpiredTrash`, `/api/trash`, `/api/trash/[id]`, Trash UI on `/`), `fsyncSync` atomic writes across JSON & assets, dynamic `FIRSTTAKE_DATA_DIR` getters, `scripts/backup.mjs` (`pnpm backup`) & `scripts/restore.mjs` (`pnpm restore`) with SHA-256 verification and traversal checks. Removed `sarvam_test.py` and unused `GEMINI_API_KEY` from `.env.example`. Verified with `tests/unit/project-store.test.ts` (isolated temp dir). Real `.firsttake-data/projects/proj-20270101120611-56dc59` untouched.
+- [ ] **Stage 2 — Prove the editor works (Playwright real Chrome, temp data dir)**
+- [ ] **Stage 3 — Caption & AI edit accuracy (test set, codemix vs translit, chunk joins, dictionary consent, silence/singing honesty, 105b benchmark)**
+- [ ] **Stage 4 — Multi-user safety (invite-only auth, tenant isolation, quotas, resumable chunked uploads, job queue + recovery, upload/SVG/shell/rate-limit hardening)**
+- [ ] **Stage 5 — Deployment (multi-arch Docker image, Compose + nightly backup + healthcheck, `docs/DEPLOY.md`, 2-core 2-min export benchmark)**
+- [ ] **Stage 6 — Finish (update `AGENTS.md`/`SPEC.md`/`README.md`, GitHub Actions CI, beginner first-run guide, final report)**
 
 ## Recent Milestones (`a407511` → HEAD)
 - [x] **Editor polish & bug fixes (this commit):** Removed duplicate caption-style `<select>` and duplicate `⌘Z` listener (fixed double-undo); added `Reset cuts` button (undoable), preview-only `Safe zones` toggle (`getSafeZoneInsets`), `Mute` (`M`) synced to `<video>` and WebAudio SFX preview, `?` keyboard shortcuts dialog, EOF playhead clamping after cuts, `Shift+click` transcript word jump, `Reframe` track visibility on `FX` lane, capitalized event labels, and click-event-to-seek without input/button bubbling. Verified `MODEL_NAME_MATCHES=0` in rendered DOM, real `59.8s` take captioned in **`4.28s`** (`92` words, `11` acoustic pauses, exact names/acronyms).

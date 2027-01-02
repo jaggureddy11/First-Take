@@ -472,10 +472,10 @@ test.describe.serial("Stage 2 + Stage 4: auth isolation, editor & export verific
     // Test cut (Remove pauses + Remove fillers) + Reset cuts + Undo/Redo!
     await page.getByRole("button", { name: /Remove pauses/ }).click();
     await expect(page.getByRole("button", { name: "Reset cuts" })).toBeEnabled();
-    await page.getByRole("button", { name: "Remove fillers" }).click();
+    await page.getByRole("button", { name: /Remove fillers/ }).click();
     // Single Cmd/Ctrl+Z must restore fillers cleanly (testing fix for double-undo!)
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(page.getByRole("button", { name: "Remove fillers" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /Remove fillers/ })).toBeEnabled();
     await page.getByRole("button", { name: "Reset cuts" }).click();
     await expect(page.getByRole("button", { name: "Reset cuts" })).toBeDisabled();
 
@@ -490,20 +490,20 @@ test.describe.serial("Stage 2 + Stage 4: auth isolation, editor & export verific
     expect(savedAutoPrefs).toContain('"intensity":"lively"');
     // Undo all restores original clean state in one click.
     await page.getByRole("button", { name: "Undo all" }).click();
-    await expect(page.getByRole("button", { name: "Remove fillers" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /Remove fillers/ })).toBeEnabled();
     await page.getByRole("button", { name: /Yellow Punch/ }).click();
 
     // Apply Remove pauses + AI rules-first suggestions + chat command (under More controls).
     await page.getByRole("button", { name: /Remove pauses/ }).click();
     await page.getByText("More controls").click();
     await page.getByRole("button", { name: "Suggest edits" }).click();
-    await expect(page.getByText(/Events \([1-9]/)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Applied edits \([1-9]/)).toBeVisible({ timeout: 10_000 });
     await page.getByPlaceholder(/less zooming/i).fill("less zooming");
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByText(/Events \(/)).toBeVisible();
+    await expect(page.getByText(/Applied edits \(/)).toBeVisible();
 
     // Add manual Keyword graphic + Subscribe CTA + pop SFX.
-    await page.getByRole("button", { name: "Graphics & CTA" }).click();
+    await page.getByRole("button", { name: "Graphics & buttons" }).click();
     await page.getByPlaceholder("Text to display").fill("STAGE 2 OK");
     await page.getByRole("button", { name: "Add graphic" }).click();
     await page.getByRole("button", { name: /Add Subscribe/ }).click();

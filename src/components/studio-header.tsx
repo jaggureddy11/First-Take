@@ -5,13 +5,20 @@ import { BrandWordmark } from "@/components/brand-wordmark";
 
 export type StudioStep = "plan" | "setup" | "record" | "edit" | "brand" | "export";
 
-const STEPS: ReadonlyArray<{ id: StudioStep; label: string }> = [
-  { id: "plan", label: "Plan" },
-  { id: "setup", label: "Set up" },
-  { id: "record", label: "Record" },
-  { id: "edit", label: "Edit" },
-  { id: "brand", label: "Brand" },
-  { id: "export", label: "Export" },
+const PRIMARY_STEPS: ReadonlyArray<{
+  id: "record" | "edit" | "export";
+  label: string;
+  matches: StudioStep[];
+}> = [
+  { id: "record", label: "1. Record or import", matches: ["plan", "setup", "record"] },
+  { id: "edit", label: "2. Edit", matches: ["edit", "brand"] },
+  { id: "export", label: "3. Export", matches: ["export"] },
+];
+
+const MORE_STEPS: ReadonlyArray<{ id: StudioStep; label: string }> = [
+  { id: "plan", label: "Plan & script" },
+  { id: "setup", label: "Camera & mic setup" },
+  { id: "brand", label: "Brand kit & logo" },
 ];
 
 export interface StudioHeaderProps {
@@ -35,11 +42,14 @@ export function StudioHeader({
     : "border-[var(--line-light)] bg-[var(--surface-light)] text-[var(--text-light)]";
   const mutedCls = isDark ? "text-[var(--stage-muted)]" : "text-[var(--muted-light)]";
   const activePillCls = isDark
-    ? "bg-[var(--stage-fg)] text-[var(--stage-bg)]"
+    ? "border border-[var(--stage-fg)]/50 bg-[var(--stage-fg)]/12 text-[var(--stage-fg)]"
     : "bg-[var(--text-light)] text-[var(--surface-light)]";
   const idlePillCls = isDark
     ? "text-[var(--stage-muted)] hover:text-[var(--stage-fg)]"
     : "text-[var(--muted-light)] hover:text-[var(--text-light)]";
+  const menuCls = isDark
+    ? "border-[var(--stage-line)] bg-[var(--stage-surface)] text-[var(--stage-fg)]"
+    : "border-[var(--line-light)] bg-[var(--surface-light)] text-[var(--text-light)]";
 
   return (
     <header className={`flex h-12 shrink-0 items-center justify-between gap-4 border-b px-4 ${barCls}`}>
@@ -56,11 +66,11 @@ export function StudioHeader({
         </span>
       </div>
 
-      <nav aria-label="Studio steps" className="flex items-center gap-1">
-        {STEPS.map((step, idx) => {
-          const active = step.id === activeStep;
+      <nav aria-label="Studio steps" className="flex items-center gap-1.5">
+        {PRIMARY_STEPS.map((step, idx) => {
+          const active = step.matches.includes(activeStep);
           return (
-            <div key={step.id} className="flex items-center gap-1">
+            <div key={step.id} className="flex items-center gap-1.5">
               <Link
                 href={`/projects/${projectId}/${step.id}`}
                 aria-current={active ? "step" : undefined}
@@ -70,7 +80,7 @@ export function StudioHeader({
               >
                 {step.label}
               </Link>
-              {idx < STEPS.length - 1 && (
+              {idx < PRIMARY_STEPS.length - 1 && (
                 <span className={`text-[10px] ${mutedCls}`} aria-hidden="true">
                   ›
                 </span>
@@ -78,6 +88,33 @@ export function StudioHeader({
             </div>
           );
         })}
+
+        <details className="relative ml-1">
+          <summary
+            className={`cursor-pointer list-none rounded px-2 py-1 text-xs whitespace-nowrap transition-colors ${idlePillCls}`}
+          >
+            More ▾
+          </summary>
+          <div
+            className={`absolute left-0 top-8 z-50 w-44 rounded border py-1 text-xs shadow-lg ${menuCls}`}
+          >
+            {MORE_STEPS.map((item) => (
+              <Link
+                key={item.id}
+                href={`/projects/${projectId}/${item.id}`}
+                className={`block px-3 py-1.5 transition-colors hover:opacity-80 ${
+                  activeStep === item.id ? "font-semibold" : ""
+                }`}
+              >
+                {item.label}
+              </Link>
+            ))}
+            <div className={`my-1 border-t ${isDark ? "border-[var(--stage-line)]" : "border-[var(--line-light)]"}`} />
+            <Link href="/" className="block px-3 py-1.5 hover:opacity-80">
+              All projects
+            </Link>
+          </div>
+        </details>
       </nav>
 
       <div className="flex items-center justify-end gap-2 min-w-[140px]">

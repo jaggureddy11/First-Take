@@ -454,7 +454,7 @@ export function CapCutTimeline({
             title="Toggle magnetic snap to playhead and captions"
             className={`rounded border px-1.5 py-0.5 text-[10px] ${
               snapEnabled
-                ? "border-[var(--stage-fg)] bg-[var(--stage-fg)] font-medium text-[var(--stage-bg)]"
+                ? "border-[var(--stage-fg)]/50 bg-[var(--stage-fg)]/15 font-medium text-[var(--stage-fg)]"
                 : "border-[var(--stage-line)] bg-[var(--stage-bg)] text-[var(--stage-muted)]"
             }`}
           >
@@ -505,8 +505,8 @@ export function CapCutTimeline({
                 onClick={() => onSetRatio(opt.id)}
                 className={`rounded px-2 py-0.5 ${
                   edl.ratio === opt.id
-                    ? "bg-[var(--stage-fg)] font-medium text-[var(--stage-bg)]"
-                    : "text-[var(--stage-muted)] hover:text-[var(--stage-fg)]"
+                    ? "border border-[var(--stage-fg)]/50 bg-[var(--stage-fg)]/15 font-medium text-[var(--stage-fg)]"
+                    : "border border-transparent text-[var(--stage-muted)] hover:text-[var(--stage-fg)]"
                 }`}
               >
                 {opt.shortLabel}
@@ -523,19 +523,19 @@ export function CapCutTimeline({
           style={{ width: `${TRACK_HEADER_W}px` }}
           className="flex shrink-0 flex-col border-r border-[var(--stage-line)] bg-[var(--stage-bg)] text-[10px] font-medium uppercase tracking-wider text-[var(--stage-muted)]"
         >
-          <div className="flex h-6 items-center justify-center border-b border-[var(--stage-line)]">
+          <div className="flex h-5 items-center justify-center border-b border-[var(--stage-line)]">
             Time
           </div>
-          <div className="flex h-7 items-center justify-center border-b border-[var(--stage-line)]">
-            GFX
+          <div className="flex h-6 items-center justify-center border-b border-[var(--stage-line)]">
+            Graphics
           </div>
-          <div className="flex h-7 items-center justify-center border-b border-[var(--stage-line)]">
-            TXT
+          <div className="flex h-6 items-center justify-center border-b border-[var(--stage-line)]">
+            Captions
           </div>
-          <div className="flex h-11 items-center justify-center border-b border-[var(--stage-line)] text-[var(--stage-fg)]">
-            V1
+          <div className="flex h-10 items-center justify-center border-b border-[var(--stage-line)] text-[var(--stage-fg)]">
+            Video
           </div>
-          <div className="flex h-6 items-center justify-center">FX</div>
+          <div className="flex h-6 items-center justify-center">Effects</div>
         </div>
 
         {/* Scrollable timeline lanes */}
@@ -545,7 +545,7 @@ export function CapCutTimeline({
             <div
               onPointerDown={startRulerScrub}
               title="Click or drag to scrub playhead"
-              className="relative h-6 cursor-ew-resize border-b border-[var(--stage-line)] bg-[var(--stage-surface)]"
+              className="relative h-5 cursor-ew-resize border-b border-[var(--stage-line)] bg-[var(--stage-surface)]"
             >
               {ticks.map((t) => (
                 <div
@@ -564,7 +564,7 @@ export function CapCutTimeline({
             {/* Lane 1: Overlays & CTAs (drag body to move, edges to trim) */}
             <div
               onClick={() => onSelect(null)}
-              className="relative h-7 border-b border-[var(--stage-line)]/60"
+              className="relative h-6 border-b border-[var(--stage-line)]/60"
             >
               {overlayEvents.map((res) => {
                 const ev = res.event;
@@ -611,7 +611,7 @@ export function CapCutTimeline({
             </div>
 
             {/* Lane 2: Captions (TXT) */}
-            <div className="relative h-7 border-b border-[var(--stage-line)]/60">
+            <div className="relative h-6 border-b border-[var(--stage-line)]/60">
               {cues.map((cue) => {
                 const left = cue.outStartSec * pxPerSec;
                 const width = Math.max(18, (cue.outEndSec - cue.outStartSec) * pxPerSec);
@@ -633,7 +633,7 @@ export function CapCutTimeline({
             {/* Lane 3: Video segments (V1) — click to select, drag edges to trim */}
             <div
               onClick={() => onSelect(null)}
-              className="relative h-11 border-b border-[var(--stage-line)]/60"
+              className="relative h-10 border-b border-[var(--stage-line)]/60"
             >
               {videoLayout.map(({ segment, leftSec, widthSec, isCut }) => {
                 const isSel = selection?.kind === "segment" && selection.id === segment.id;

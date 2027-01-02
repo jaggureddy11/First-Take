@@ -106,6 +106,7 @@ export default function EditPage() {
   const [autoEditBefore, setAutoEditBefore] = useState<{ transcript: Transcript | null; edl: Edl } | null>(null);
   const [autoEditChanges, setAutoEditChanges] = useState<AutoEditChange[]>([]);
   const [autoEditUndoneIds, setAutoEditUndoneIds] = useState<Set<string>>(new Set());
+  const autoTranscribeFiredRef = useRef(false);
   const autoEditAbortRef = useRef<boolean>(false);
   const autoEditJobIdRef = useRef<string | null>(null);
 
@@ -137,6 +138,14 @@ export default function EditPage() {
         data.edl ?? createDefaultEdl(data.project.framing.aspectRatio, durSec);
       setEdl(initialEdl);
       setIntensity(initialEdl.intensity);
+      // Land playhead on the first spoken word so caption style changes show immediately on preview.
+      if (data.transcript && data.transcript.words.length > 0) {
+        const firstWord = data.transcript.words.find((w) => !w.deleted);
+        if (firstWord && firstWord.startSec > 0) {
+          prevOutTimeRef.current = firstWord.startSec;
+          setOutputTime(firstWord.startSec);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load project");
     } finally {
@@ -403,6 +412,21 @@ export default function EditPage() {
       m.currentTime = clamped % m.duration;
     }
   };
+
+  // Automatically start captions once after recording or importing (?autoTranscribe=1).
+  useEffect(() => {
+    if (loading || !project?.sourceMedia || autoTranscribeFiredRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("autoTranscribe") !== "1") return;
+    autoTranscribeFiredRef.current = true;
+    params.delete("autoTranscribe");
+    const qs = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+    if (!transcript && project.sourceMedia.audioCodec) {
+      void runTranscribe();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, project, transcript]);
 
   const togglePlay = () => {
     const v = videoRef.current;
@@ -1500,16 +1524,6 @@ export default function EditPage() {
               >
                 Redo
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  flushSave(true);
-                  router.push(`/projects/${id}/export`);
-                }}
-                className="rounded bg-[var(--stage-fg)] px-3 py-1 text-xs font-semibold text-[var(--stage-bg)]"
-              >
-                Export
-              </button>
             </div>
           }
         />
@@ -1528,69 +1542,98 @@ export default function EditPage() {
                     href={`/api/projects/${id}/srt`}
                     className="text-xs text-[var(--stage-muted)] underline hover:text-[var(--stage-fg)]"
                   >
-                    SRT
+                    Download SRT
                   </a>
                 )}
               </div>
 
-              <div className="text-xs">
-                <select
-                  aria-label="Caption language"
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value as CaptionLanguage)}
-                  className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1.5"
-                >
-                  {LANGUAGE_OPTIONS.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <input
-                type="text"
-                value={customWordsRaw}
-                onChange={(e) => setCustomWordsRaw(e.target.value)}
-                placeholder="Custom words (comma separated)"
-                className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-xs"
-              />
-
               <details className="text-[11px] text-[var(--stage-muted)]">
                 <summary className="cursor-pointer select-none hover:text-[var(--stage-fg)]">
-                  Saved replacements ({Object.keys(dictionary).length})
+                  More caption tools
                 </summary>
-                <div className="mt-1.5 max-h-32 space-y-1.5 overflow-y-auto rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-1.5">
-                  {Object.keys(dictionary).length > 0 && (
-                    <label className="flex items-center gap-1.5 border-b border-[var(--stage-line)] pb-1 text-[10px] text-[var(--stage-fg)]">
-                      <input
-                        type="checkbox"
-                        checked={applyDictionary}
-                        onChange={(e) => setApplyDictionary(e.target.checked)}
-                        className="accent-[var(--stage-fg)]"
-                      />
-                      Apply automatically on next caption run
-                    </label>
-                  )}
-                  {Object.keys(dictionary).length === 0 ? (
-                    <p className="text-[10px]">Double-click any word and Save to remember fixes here.</p>
-                  ) : (
-                    Object.entries(dictionary).map(([k, v]) => (
-                      <div key={k} className="flex items-center justify-between gap-2 text-[10px]">
-                        <span className="truncate">
-                          <span className="text-[var(--stage-muted)]">{k}</span> →{" "}
-                          <span className="text-[var(--stage-fg)]">{v}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void saveWordToDictionary(k, "")}
-                          className="shrink-0 underline hover:text-[var(--stage-fg)]"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ))
-                  )}
+                <div className="mt-2 space-y-2 rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-2">
+                  <label className="block space-y-0.5 text-[10px]">
+                    <span className="text-[var(--stage-muted)]">Spoken language</span>
+                    <select
+                      aria-label="Caption language"
+                      value={language}
+                      onChange={(e) => {
+                        const next = e.target.value as CaptionLanguage;
+                        setLanguage(next);
+                        saveAutoEditPrefs(next, intensity);
+                      }}
+                      className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-2 py-1 text-xs text-[var(--stage-fg)]"
+                    >
+                      {LANGUAGE_OPTIONS.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <input
+                    type="text"
+                    value={customWordsRaw}
+                    onChange={(e) => setCustomWordsRaw(e.target.value)}
+                    placeholder="Custom words (comma separated)"
+                    className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-2 py-1 text-xs"
+                  />
+                  <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px]">
+                    <span className="text-[var(--stage-muted)]">Caption timing shift</span>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => shiftAllTimings(-0.05)}
+                        title="Shift all caption timings 50ms earlier"
+                        className="rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-1.5 py-0.5 text-[var(--stage-fg)]"
+                      >
+                        −50ms
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shiftAllTimings(0.05)}
+                        title="Shift all caption timings 50ms later"
+                        className="rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-1.5 py-0.5 text-[var(--stage-fg)]"
+                      >
+                        +50ms
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-28 space-y-1 overflow-y-auto border-t border-[var(--stage-line)] pt-1.5">
+                    <p className="text-[10px] font-medium text-[var(--stage-fg)]">
+                      Saved replacements ({Object.keys(dictionary).length})
+                    </p>
+                    {Object.keys(dictionary).length > 0 && (
+                      <label className="flex items-center gap-1.5 pb-1 text-[10px] text-[var(--stage-fg)]">
+                        <input
+                          type="checkbox"
+                          checked={applyDictionary}
+                          onChange={(e) => setApplyDictionary(e.target.checked)}
+                          className="accent-[var(--stage-fg)]"
+                        />
+                        Apply automatically on next caption run
+                      </label>
+                    )}
+                    {Object.keys(dictionary).length === 0 ? (
+                      <p className="text-[10px]">Double-click any word and Save to remember fixes here.</p>
+                    ) : (
+                      Object.entries(dictionary).map(([k, v]) => (
+                        <div key={k} className="flex items-center justify-between gap-2 text-[10px]">
+                          <span className="truncate">
+                            <span className="text-[var(--stage-muted)]">{k}</span> →{" "}
+                            <span className="text-[var(--stage-fg)]">{v}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void saveWordToDictionary(k, "")}
+                            className="shrink-0 underline hover:text-[var(--stage-fg)]"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               </details>
 
@@ -1599,7 +1642,11 @@ export default function EditPage() {
                   type="button"
                   disabled={transcribeJob?.status === "running"}
                   onClick={() => void runTranscribe()}
-                  className="flex-1 rounded bg-[var(--stage-fg)] px-3 py-1.5 text-xs font-medium text-[var(--stage-bg)] disabled:opacity-50"
+                  className={`flex-1 rounded px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${
+                    transcript
+                      ? "border border-[var(--stage-line)] bg-[var(--stage-bg)] text-[var(--stage-fg)] hover:border-[var(--stage-fg)]"
+                      : "bg-[var(--stage-fg)] text-[var(--stage-bg)]"
+                  }`}
                 >
                   {transcribeJob?.status === "running"
                     ? `${transcribeJob.percent}%`
@@ -1642,7 +1689,7 @@ export default function EditPage() {
               {transcript && transcribeJob?.status !== "running" && (
                 <div className="space-y-1">
                   <p className="text-[11px] text-[var(--stage-muted)] tabular-nums">
-                    {transcript.words.length} words · {(transcript.elapsedMs / 1000).toFixed(1)}s
+                    {transcript.words.length} words · created in {(transcript.elapsedMs / 1000).toFixed(1)}s
                   </p>
                   {transcript.notice && (
                     <p className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-[11px] text-[var(--stage-fg)]">
@@ -1675,23 +1722,7 @@ export default function EditPage() {
                   disabled={!transcript.words.some((w) => w.kind === "filler" && !w.deleted)}
                   className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 disabled:opacity-40"
                 >
-                  Remove fillers
-                </button>
-                <button
-                  type="button"
-                  onClick={() => shiftAllTimings(-0.05)}
-                  title="Shift all caption timings 50ms earlier"
-                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-1.5 py-1"
-                >
-                  −50ms
-                </button>
-                <button
-                  type="button"
-                  onClick={() => shiftAllTimings(0.05)}
-                  title="Shift all caption timings 50ms later"
-                  className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-1.5 py-1"
-                >
-                  +50ms
+                  Remove fillers ({transcript.words.filter((w) => w.kind === "filler" && !w.deleted).length})
                 </button>
                 <button
                   type="button"
@@ -1861,7 +1892,7 @@ export default function EditPage() {
 
           {/* CENTER: Range-capable preview + shared HTML/CSS CompositionOverlay */}
           <main className="flex min-w-0 flex-1 flex-col bg-[var(--stage-bg)]">
-            <div ref={stageRef} className="flex min-h-0 flex-1 items-center justify-center p-4">
+            <div ref={stageRef} className="flex min-h-0 flex-1 items-center justify-center p-2.5">
               <div
                 style={
                   frameW > 0 && frameH > 0
@@ -1995,7 +2026,8 @@ export default function EditPage() {
             </div>
 
             {/* Live visual caption-style strip (all 11 styles, real OFL fonts) */}
-            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-[var(--stage-line)] bg-[var(--stage-bg)] px-4 py-1.5">
+            <div className="relative flex shrink-0 items-center border-t border-[var(--stage-line)] bg-[var(--stage-bg)]">
+              <div className="flex items-center gap-1.5 overflow-x-auto px-4 py-1.5 pr-10">
               <span className="shrink-0 pr-1 text-[10px] font-medium uppercase tracking-wide text-[var(--stage-muted)]">
                 Style
               </span>
@@ -2061,6 +2093,13 @@ export default function EditPage() {
                   </button>
                 );
               })}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-end bg-gradient-to-l from-[var(--stage-bg)] via-[var(--stage-bg)]/80 to-transparent pr-1.5 text-xs text-[var(--stage-muted)]"
+              >
+                ›
+              </div>
             </div>
 
             {/* Compact caption tweaks bar (size, color, outline, Y position, words/line) */}
@@ -2178,7 +2217,7 @@ export default function EditPage() {
                   rightTab === "overlays" ? "border-b-2 border-[var(--stage-fg)] text-[var(--stage-fg)]" : "text-[var(--stage-muted)]"
                 }`}
               >
-                Graphics &amp; CTA
+                Graphics &amp; buttons
               </button>
             </div>
 
@@ -2191,22 +2230,25 @@ export default function EditPage() {
                     <span className="text-[10px] text-[var(--stage-muted)]">Never invents words</span>
                   </div>
                   <div className="grid grid-cols-1 gap-1.5">
-                    <select
-                      aria-label="Auto edit language"
-                      value={language}
-                      onChange={(e) => {
-                        const next = e.target.value as CaptionLanguage;
-                        setLanguage(next);
-                        saveAutoEditPrefs(next, intensity);
-                      }}
-                      className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-2 py-1 text-[11px]"
-                    >
-                      {LANGUAGE_OPTIONS.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.label}
-                        </option>
-                      ))}
-                    </select>
+                    <label className="block space-y-0.5 text-[10px] text-[var(--stage-muted)]">
+                      <span>Spoken language</span>
+                      <select
+                        aria-label="Auto edit language"
+                        value={language}
+                        onChange={(e) => {
+                          const next = e.target.value as CaptionLanguage;
+                          setLanguage(next);
+                          saveAutoEditPrefs(next, intensity);
+                        }}
+                        className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-2 py-1 text-[11px] text-[var(--stage-fg)]"
+                      >
+                        {LANGUAGE_OPTIONS.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <div className="flex rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] p-0.5">
                       {(["clean", "lively", "punchy"] as const).map((lvl) => (
                         <button
@@ -2217,13 +2259,22 @@ export default function EditPage() {
                             saveAutoEditPrefs(language, lvl);
                           }}
                           className={`flex-1 rounded py-1 capitalize ${
-                            intensity === lvl ? "bg-[var(--stage-fg)] text-[var(--stage-bg)] font-medium" : "text-[var(--stage-muted)]"
+                            intensity === lvl
+                              ? "border border-[var(--stage-fg)]/60 bg-[var(--stage-fg)]/15 text-[var(--stage-fg)] font-medium"
+                              : "border border-transparent text-[var(--stage-muted)]"
                           }`}
                         >
                           {lvl}
                         </button>
                       ))}
                     </div>
+                    <p className="text-[10px] text-[var(--stage-muted)]">
+                      {intensity === "clean"
+                        ? "Clean: gentle zoom & clean captions."
+                        : intensity === "lively"
+                          ? "Lively: balanced zooms, callout & progress bar."
+                          : "Punchy: faster zooms, bold yellow captions & progress bar."}
+                    </p>
                   </div>
                   <div className="flex gap-1.5">
                     <button
@@ -2357,7 +2408,7 @@ export default function EditPage() {
 
                 <div className="space-y-2 border-t border-[var(--stage-line)] pt-3">
                   <p className="font-medium text-[var(--stage-muted)]">
-                    Events ({edl.events.length})
+                    Applied edits ({edl.events.length})
                   </p>
                   {edl.events.length === 0 ? (
                     <p className="text-[var(--stage-muted)]">

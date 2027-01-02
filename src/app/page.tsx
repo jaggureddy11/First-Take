@@ -68,6 +68,7 @@ export default function HomeLibraryPage() {
   >([]);
   const [confirmTrashDeleteId, setConfirmTrashDeleteId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [showGuide, setShowGuide] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [recoverable, setRecoverable] = useState<RecoverableSessionSummary[]>([]);
@@ -167,6 +168,13 @@ export default function HomeLibraryPage() {
   };
 
   useEffect(() => {
+    try {
+      if (window.localStorage.getItem("firsttake:guide-dismissed:v1") !== "1") {
+        setShowGuide(true);
+      }
+    } catch {
+      setShowGuide(true);
+    }
     void loadLibrary();
     void opfsStorage
       .listSessions()
@@ -280,8 +288,8 @@ export default function HomeLibraryPage() {
       try {
         const data = JSON.parse(xhr.responseText || "{}") as { project?: Project; error?: string };
         if (xhr.status >= 200 && xhr.status < 300 && data.project) {
-          setImporting({ pct: 100, stage: "Opening editor…" });
-          window.location.href = `/projects/${data.project.id}/edit`;
+          setImporting({ pct: 100, stage: "Opening editor & starting captions…" });
+          window.location.href = `/projects/${data.project.id}/edit?autoTranscribe=1`;
         } else {
           setImporting(null);
           setError(data.error || `Import failed (${xhr.status}).`);
@@ -348,7 +356,7 @@ export default function HomeLibraryPage() {
                   setShowInvites(next);
                   if (next) void loadInvites();
                 }}
-                className="rounded border border-[var(--line-light)] px-3 py-2 text-xs font-medium text-[var(--muted-light)] hover:text-[var(--text-light)]"
+                className="rounded border border-[var(--line-light)] px-4 py-2 text-sm font-medium text-[var(--muted-light)] hover:text-[var(--text-light)]"
               >
                 Invites
               </button>
@@ -363,7 +371,11 @@ export default function HomeLibraryPage() {
             </button>
             <Link
               href="/start"
-              className="rounded bg-[var(--text-light)] px-4 py-2 text-sm font-medium text-[var(--surface-light)] hover:opacity-90"
+              className={`rounded px-4 py-2 text-sm font-medium ${
+                projects.length === 0 && !loading
+                  ? "border border-[var(--line-light)] bg-[var(--surface-light)] text-[var(--text-light)] hover:border-[var(--text-light)]"
+                  : "bg-[var(--text-light)] text-[var(--surface-light)] hover:opacity-90"
+              }`}
             >
               New project
             </Link>
@@ -381,6 +393,38 @@ export default function HomeLibraryPage() {
       </header>
 
       <main className="mx-auto max-w-5xl px-6 py-10 space-y-6">
+        {showGuide && (
+          <section className="flex flex-wrap items-center justify-between gap-4 rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-5 py-3.5 text-xs">
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="font-semibold text-[var(--text-light)]">Quick start:</span>
+              <span className="text-[var(--muted-light)]">
+                <strong className="text-[var(--text-light)]">1.</strong> Record or import a video
+              </span>
+              <span className="text-[var(--muted-light)]" aria-hidden="true">→</span>
+              <span className="text-[var(--muted-light)]">
+                <strong className="text-[var(--text-light)]">2.</strong> Press <strong className="text-[var(--text-light)]">Auto edit</strong>
+              </span>
+              <span className="text-[var(--muted-light)]" aria-hidden="true">→</span>
+              <span className="text-[var(--muted-light)]">
+                <strong className="text-[var(--text-light)]">3.</strong> Export MP4
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowGuide(false);
+                try {
+                  window.localStorage.setItem("firsttake:guide-dismissed:v1", "1");
+                } catch {
+                  // Ignore storage errors.
+                }
+              }}
+              className="text-[var(--muted-light)] hover:text-[var(--text-light)]"
+            >
+              Got it
+            </button>
+          </section>
+        )}
         {notice && (
           <div
             role="status"
@@ -447,12 +491,15 @@ export default function HomeLibraryPage() {
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
             <p className="mt-1 text-sm text-[var(--muted-light)]">
-              {user ? `Signed in as ${user.name}. Your videos and dictionary are private to your account.` : "Your private video workspace."}
+              {user ? `Signed in as ${user.name}. Your videos and saved word fixes stay private to your account.` : "Your private video workspace."}
             </p>
           </div>
           {usage && (
-            <div className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-3 py-1.5 text-xs tabular-nums text-[var(--muted-light)]">
-              Captions: <span className="font-medium text-[var(--text-light)]">{usage.captionMinutesUsed}</span> / {usage.monthlyCaptionMinutesLimit} min · Storage:{" "}
+            <div
+              title="Monthly cloud speech minutes and server disk space used by your account"
+              className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-3 py-1.5 text-xs tabular-nums text-[var(--muted-light)]"
+            >
+              Captions: <span className="font-medium text-[var(--text-light)]">{usage.captionMinutesUsed}</span> / {usage.monthlyCaptionMinutesLimit} min/mo · Storage:{" "}
               <span className="font-medium text-[var(--text-light)]">{formatBytes(usage.storageBytesUsed)}</span> / {formatBytes(usage.storageLimitBytes)}
             </div>
           )}
@@ -569,20 +616,29 @@ export default function HomeLibraryPage() {
         )}
 
         {!loading && !error && projects.length === 0 && (
-          <div className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-8 py-16 text-center space-y-4">
+          <div className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-8 py-14 text-center space-y-5">
             <div className="space-y-1.5">
               <h2 className="text-lg font-medium">No videos yet</h2>
               <p className="mx-auto max-w-md text-sm text-[var(--muted-light)]">
-                Choose Reel or YouTube, jot down key points beside your camera, record, get captions,
-                edit by deleting words, and export a finished MP4.
+                Record a new take or import a video clip. Then press Auto edit and export a finished MP4.
               </p>
             </div>
-            <Link
-              href="/start"
-              className="inline-block rounded bg-[var(--text-light)] px-5 py-2.5 text-sm font-medium text-[var(--surface-light)] hover:opacity-90"
-            >
-              Start your first video
-            </Link>
+            <div className="flex items-center justify-center gap-3">
+              <Link
+                href="/start"
+                className="inline-block rounded bg-[var(--text-light)] px-5 py-2.5 text-sm font-medium text-[var(--surface-light)] hover:opacity-90"
+              >
+                Record a video
+              </Link>
+              <button
+                type="button"
+                disabled={Boolean(importing)}
+                onClick={() => fileInputRef.current?.click()}
+                className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-5 py-2.5 text-sm font-medium text-[var(--text-light)] hover:border-[var(--text-light)] disabled:opacity-50"
+              >
+                Import a video
+              </button>
+            </div>
           </div>
         )}
 

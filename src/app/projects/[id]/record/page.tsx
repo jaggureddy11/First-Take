@@ -374,7 +374,7 @@ export default function ProjectRecordPage() {
             savedNotice ? (
               <button
                 type="button"
-                onClick={() => router.push(`/projects/${id}/edit`)}
+                onClick={() => router.push(`/projects/${id}/edit?autoTranscribe=1`)}
                 className="rounded bg-[var(--stage-fg)] px-3 py-1 text-xs font-semibold text-[var(--stage-bg)] whitespace-nowrap"
               >
                 Edit &amp; caption →
@@ -392,7 +392,7 @@ export default function ProjectRecordPage() {
             <span>{savedNotice}</span>
             <button
               type="button"
-              onClick={() => router.push(`/projects/${id}/edit`)}
+              onClick={() => router.push(`/projects/${id}/edit?autoTranscribe=1`)}
               className="rounded bg-[var(--stage-fg)] px-3 py-1 font-medium text-[var(--stage-bg)]"
             >
               Continue to Edit

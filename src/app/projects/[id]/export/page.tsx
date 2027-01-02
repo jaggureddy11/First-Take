@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { StudioHeader } from "@/components/studio-header";
 import {
   computeCropBox,
+  EXPORT_TARGETS,
   getUpscaleWarning,
   RATIO_OPTIONS,
   type AspectRatio,
@@ -23,6 +24,7 @@ interface JobStatus {
 
 export default function ExportPage() {
   const { id } = useParams<{ id: string }>();
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [ratios, setRatios] = useState<AspectRatio[]>(["9:16"]);
@@ -41,6 +43,14 @@ export default function ExportPage() {
       if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    const v = previewVideoRef.current;
+    if (!v || !Number.isFinite(thumbnailTimeSec)) return;
+    if (v.readyState >= 1) {
+      v.currentTime = Math.max(0.01, thumbnailTimeSec);
+    }
+  }, [thumbnailTimeSec]);
 
   const load = useCallback(async (preserveSelection = false) => {
     if (!preserveSelection) setLoading(true);
@@ -147,6 +157,7 @@ export default function ExportPage() {
   }
 
   const primaryRatio = ratios[0] ?? project.framing.aspectRatio;
+  const target = EXPORT_TARGETS[primaryRatio];
   const crop = computeCropBox(
     project.sourceMedia.width,
     project.sourceMedia.height,
@@ -155,23 +166,26 @@ export default function ExportPage() {
     cropOffsetX,
     cropOffsetY,
   );
+  const needsHorizontalCrop = crop.effectiveWidth - crop.width > 4;
   const upscaleWarning = getUpscaleWarning(crop.width, crop.height, primaryRatio);
+  const durSec = Math.max(0.5, project.sourceMedia.durationMs / 1000);
+  const cropAspect = target.width / target.height;
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-light)] text-[var(--text-light)]">
       <StudioHeader projectId={id} projectTitle={project.title} activeStep="export" theme="light" />
 
-      <main className="mx-auto grid w-full max-w-5xl flex-1 gap-6 px-6 py-8 lg:grid-cols-[1fr_360px]">
-        <section className="space-y-6 rounded border border-[var(--line-light)] bg-[var(--surface-light)] p-6">
+      <main className="mx-auto grid w-full max-w-5xl items-start gap-6 px-6 py-6 lg:grid-cols-[1fr_340px]">
+        <section className="space-y-5 rounded border border-[var(--line-light)] bg-[var(--surface-light)] p-6">
           <div>
             <h1 className="text-xl font-semibold">Export MP4</h1>
             <p className="mt-1 text-xs text-[var(--muted-light)]">
-              Renders H.264 / AAC locally with FFmpeg and your shared HTML/CSS captions and graphics.
+              Creates an MP4 ready to post on YouTube, Instagram Reels, or Shorts.
             </p>
           </div>
 
           <div className="space-y-2">
-            <span className="text-xs font-medium text-[var(--muted-light)]">Output ratios (pick one or batch)</span>
+            <span className="text-xs font-medium text-[var(--muted-light)]">Output shapes (pick one or more)</span>
             <div className="flex flex-wrap gap-2">
               {RATIO_OPTIONS.map((opt) => (
                 <button
@@ -191,48 +205,86 @@ export default function ExportPage() {
             </div>
             {upscaleWarning && (
               <p className="rounded border border-[var(--line-light)] bg-[var(--bg-light)] px-3 py-2 text-xs text-[var(--muted-light)]">
-                {upscaleWarning}
+                {upscaleWarning.replace("Cropped area", needsHorizontalCrop ? "Cropped area" : "Source video")}
               </p>
             )}
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 border-t border-[var(--line-light)] pt-4 text-xs">
-            <label className="space-y-1">
-              <span className="text-[var(--muted-light)]">Crop horizontal position ({Math.round(cropOffsetX * 100)}%)</span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.02}
-                value={cropOffsetX}
-                onChange={(e) => setCropOffsetX(Number(e.target.value))}
-                className="w-full accent-[var(--text-light)]"
+          {/* Live cover/crop preview */}
+          <div className="flex flex-col gap-4 border-t border-[var(--line-light)] pt-4 sm:flex-row sm:items-start">
+            <div
+              style={{
+                aspectRatio: `${cropAspect}`,
+                width: cropAspect < 1 ? "140px" : "240px",
+              }}
+              className="relative shrink-0 overflow-hidden rounded border border-[var(--line-light)] bg-black"
+            >
+              <video
+                ref={previewVideoRef}
+                src={`/api/projects/${id}/media`}
+                muted
+                playsInline
+                preload="auto"
+                onLoadedMetadata={(e) => {
+                  e.currentTarget.currentTime = Math.max(0.01, thumbnailTimeSec);
+                }}
+                style={{
+                  objectPosition: `${Math.round(cropOffsetX * 100)}% ${Math.round(cropOffsetY * 100)}%`,
+                }}
+                className="h-full w-full object-cover"
               />
-            </label>
-            <label className="space-y-1">
-              <span className="text-[var(--muted-light)]">Thumbnail frame ({thumbnailTimeSec.toFixed(1)}s)</span>
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0.5, project.sourceMedia.durationMs / 1000)}
-                step={0.1}
-                value={thumbnailTimeSec}
-                onChange={(e) => setThumbnailTimeSec(Number(e.target.value))}
-                className="w-full accent-[var(--text-light)]"
-              />
-            </label>
-          </div>
+              {thumbnailTitle.trim() && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-2.5 pb-2 pt-6">
+                  <p className="line-clamp-2 text-xs font-bold leading-tight text-white">
+                    {thumbnailTitle}
+                  </p>
+                </div>
+              )}
+            </div>
 
-          <label className="block space-y-1 text-xs">
-            <span className="text-[var(--muted-light)]">Thumbnail title (optional, rendered on JPEG)</span>
-            <input
-              type="text"
-              value={thumbnailTitle}
-              onChange={(e) => setThumbnailTitle(e.target.value)}
-              placeholder="Short title for your thumbnail"
-              className="w-full rounded border border-[var(--line-light)] bg-[var(--bg-light)] px-3 py-2 text-sm"
-            />
-          </label>
+            <div className="flex-1 space-y-3 text-xs">
+              {needsHorizontalCrop && (
+                <label className="block space-y-1">
+                  <span className="text-[var(--muted-light)]">
+                    Framing left / right ({Math.round(cropOffsetX * 100)}%)
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={cropOffsetX}
+                    onChange={(e) => setCropOffsetX(Number(e.target.value))}
+                    className="w-full accent-[var(--text-light)]"
+                  />
+                </label>
+              )}
+              <label className="block space-y-1">
+                <span className="text-[var(--muted-light)]">
+                  Cover image frame ({thumbnailTimeSec.toFixed(1)}s)
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={durSec}
+                  step={0.1}
+                  value={thumbnailTimeSec}
+                  onChange={(e) => setThumbnailTimeSec(Number(e.target.value))}
+                  className="w-full accent-[var(--text-light)]"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[var(--muted-light)]">Cover image title (optional)</span>
+                <input
+                  type="text"
+                  value={thumbnailTitle}
+                  onChange={(e) => setThumbnailTitle(e.target.value)}
+                  placeholder="Short title shown on cover image"
+                  className="w-full rounded border border-[var(--line-light)] bg-[var(--bg-light)] px-3 py-1.5 text-sm"
+                />
+              </label>
+            </div>
+          </div>
 
           <div className="flex flex-wrap gap-6 border-t border-[var(--line-light)] pt-4 text-sm">
             <label className="flex items-center gap-2">
@@ -242,7 +294,7 @@ export default function ExportPage() {
                 onChange={(e) => setBurnCaptions(e.target.checked)}
                 className="accent-[var(--text-light)]"
               />
-              Burn in captions
+              Include captions in the video
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -251,11 +303,11 @@ export default function ExportPage() {
                 onChange={(e) => setNormalizeLoudness(e.target.checked)}
                 className="accent-[var(--text-light)]"
               />
-              Normalize audio (~−14 LUFS)
+              Balance volume for YouTube &amp; Reels
             </label>
           </div>
 
-          <div className="flex items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
               type="button"
               disabled={job?.status === "running"}
@@ -265,9 +317,12 @@ export default function ExportPage() {
               {job?.status === "running"
                 ? `Exporting (${job.percent}%)…`
                 : ratios.length > 1
-                  ? `Export ${ratios.length} files`
+                  ? `Export ${ratios.length} MP4s`
                   : "Export MP4"}
             </button>
+            <span className="text-xs text-[var(--muted-light)] tabular-nums">
+              {primaryRatio} · {target.height}p · {Math.round(durSec)}s · {burnCaptions ? "with captions" : "no captions"}
+            </span>
             {job?.status === "running" && (
               <button
                 type="button"
@@ -312,7 +367,7 @@ export default function ExportPage() {
           <h2 className="text-sm font-semibold">Exports ({project.exports.length})</h2>
           {project.exports.length === 0 ? (
             <p className="text-xs text-[var(--muted-light)]">
-              Finished MP4, SRT, and thumbnail files will appear here.
+              Finished MP4, subtitle file, and cover image will appear here.
             </p>
           ) : (
             <ul className="space-y-3">
@@ -324,7 +379,6 @@ export default function ExportPage() {
                   </div>
                   <p className="text-[var(--muted-light)] tabular-nums">
                     {ex.filename} · {(ex.durationMs / 1000).toFixed(1)}s video · exported in {(ex.elapsedExportMs / 1000).toFixed(1)}s
-                    {ex.loudnessLufs !== null ? ` · ${ex.loudnessLufs} LUFS` : ""}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <a
@@ -338,7 +392,7 @@ export default function ExportPage() {
                         href={`/api/projects/${id}/exports/${ex.srtFilename}?download=1`}
                         className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-2 py-1"
                       >
-                        SRT
+                        Subtitles (SRT)
                       </a>
                     )}
                     {ex.thumbnailFilename && (
@@ -346,7 +400,7 @@ export default function ExportPage() {
                         href={`/api/projects/${id}/exports/${ex.thumbnailFilename}?download=1`}
                         className="rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-2 py-1"
                       >
-                        Thumbnail
+                        Cover image
                       </a>
                     )}
                   </div>

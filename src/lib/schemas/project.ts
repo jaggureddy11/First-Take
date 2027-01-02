@@ -42,7 +42,7 @@ export type ProjectPlan = z.infer<typeof ProjectPlanSchema>;
 
 export const SourceMediaSchema = z.object({
   filename: z.string().min(1),
-  mimeType: z.string().min(1),
+  mimeType: z.enum(["video/mp4", "video/webm"]),
   bytes: z.number().int().nonnegative(),
   durationMs: z.number().nonnegative(),
   width: z.number().int().positive(),

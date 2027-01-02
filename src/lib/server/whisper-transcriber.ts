@@ -327,8 +327,11 @@ export class WhisperCppTranscriber implements Transcriber {
 
       options.onProgress?.(15, `Running ${modelMeta.id} locally on CPU…`);
       const libDir = path.dirname(whisperBin);
-      const env = {
-        ...process.env,
+      const env: NodeJS.ProcessEnv = {
+        NODE_ENV: process.env.NODE_ENV || "production",
+        PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
+        HOME: process.env.HOME || "/tmp",
+        TMPDIR: process.env.TMPDIR || "/tmp",
         DYLD_LIBRARY_PATH: [libDir, process.env.DYLD_LIBRARY_PATH].filter(Boolean).join(":"),
         LD_LIBRARY_PATH: [libDir, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":"),
       };
@@ -362,8 +365,8 @@ export class WhisperCppTranscriber implements Transcriber {
         }));
       }
 
-      // Auto-apply remembered user corrections from .firsttake-data/dictionary.json.
-      const dict = readCustomDictionary();
+      // Only apply dictionary when the user explicitly opts in (never leak global/other-user entries).
+      const dict = options.applyDictionary ? (options.dictionary ?? {}) : {};
       words = applyCustomDictionary(words, dict);
 
       // Detect real acoustic pauses on the normalized audio in parallel-ready step.

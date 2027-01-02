@@ -5,12 +5,18 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 function parseArgs(argv) {
-  const out = { archive: "", dataDir: process.env.FIRSTTAKE_DATA_DIR || ".firsttake-data", force: false };
+  const out = {
+    archive: "",
+    dataDir: process.env.FIRSTTAKE_DATA_DIR || ".firsttake-data",
+    force: false,
+    allowUnsigned: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--archive" && argv[i + 1]) out.archive = argv[++i];
     else if (a === "--data-dir" && argv[i + 1]) out.dataDir = argv[++i];
     else if (a === "--force") out.force = true;
+    else if (a === "--allow-unsigned") out.allowUnsigned = true;
     else if (!a.startsWith("--") && !out.archive) out.archive = a;
   }
   return out;
@@ -31,12 +37,16 @@ function sha256File(filePath) {
   return hash.digest("hex");
 }
 
-function validateJsonRecursive(dir) {
+function assertNoSymlinksAndValidateJson(dir) {
   let count = 0;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) count += validateJsonRecursive(full);
-    else if (entry.isFile() && entry.name.endsWith(".json")) {
+    const st = fs.lstatSync(full);
+    if (st.isSymbolicLink() || (!st.isDirectory() && !st.isFile())) {
+      throw new Error(`Unsafe non-regular entry blocked in backup: ${entry.name}`);
+    }
+    if (st.isDirectory()) count += assertNoSymlinksAndValidateJson(full);
+    else if (st.isFile() && entry.name.endsWith(".json")) {
       JSON.parse(fs.readFileSync(full, "utf8"));
       count += 1;
     }
@@ -44,9 +54,11 @@ function validateJsonRecursive(dir) {
   return count;
 }
 
-export function runRestore({ archive, dataDir, force = false }) {
+export function runRestore({ archive, dataDir, force = false, allowUnsigned = false }) {
   if (!archive) {
-    throw new Error("Missing backup archive path. Usage: pnpm restore -- --archive <file.tar.gz> [--data-dir <dir>] [--force]");
+    throw new Error(
+      "Missing backup archive path. Usage: pnpm restore -- --archive <file.tar.gz> [--data-dir <dir>] [--force] [--allow-unsigned]",
+    );
   }
   const resolvedArchive = path.resolve(archive);
   const resolvedData = path.resolve(dataDir);
@@ -54,7 +66,7 @@ export function runRestore({ archive, dataDir, force = false }) {
     throw new Error(`Archive not found: ${resolvedArchive}`);
   }
 
-  // Verify SHA-256 checksum if sidecar exists.
+  // Require SHA-256 sidecar checksum unless --allow-unsigned is explicitly supplied.
   const checksumPath = `${resolvedArchive}.sha256`;
   if (fs.existsSync(checksumPath)) {
     const expected = fs.readFileSync(checksumPath, "utf8").trim().split(/\s+/)[0];
@@ -62,14 +74,28 @@ export function runRestore({ archive, dataDir, force = false }) {
     if (!expected || actual !== expected) {
       throw new Error(`Checksum mismatch! Expected ${expected}, got ${actual}. Refusing to restore.`);
     }
+  } else if (!allowUnsigned) {
+    throw new Error(
+      `Missing checksum sidecar (${path.basename(checksumPath)}). Pass --allow-unsigned only if you trust this archive.`,
+    );
   }
 
-  // Reject path traversal or absolute paths in archive entries before extracting anything.
+  // Inspect verbose tar listing to reject symlinks, hardlinks, device files, backslashes, and traversal.
+  const verboseListing = execFileSync("tar", ["-tvzf", resolvedArchive], { encoding: "utf8" });
+  const lines = verboseListing.split(/\r?\n/).filter(Boolean);
+  for (const line of lines) {
+    const typeChar = line[0];
+    if (typeChar !== "-" && typeChar !== "d") {
+      throw new Error(`Unsafe archive entry type blocked (${typeChar}): ${line}`);
+    }
+  }
+
   const listing = execFileSync("tar", ["-tzf", resolvedArchive], { encoding: "utf8" });
   const entries = listing.split(/\r?\n/).filter(Boolean);
   for (const entry of entries) {
     const normalized = path.posix.normalize(entry);
     if (
+      entry.includes("\\") ||
       entry.startsWith("/") ||
       normalized.startsWith("../") ||
       normalized === ".." ||
@@ -88,13 +114,13 @@ export function runRestore({ archive, dataDir, force = false }) {
     );
   }
 
-  // Extract into a staging directory first and validate every JSON file.
+  // Extract into a staging directory first, verify no symlinks, and validate every JSON file.
   const stagingDir = `${resolvedData}.restore-staging-${crypto.randomBytes(4).toString("hex")}`;
   let previousBackupDir = null;
   fs.mkdirSync(stagingDir, { recursive: true });
   try {
     execFileSync("tar", ["-xzf", resolvedArchive, "-C", stagingDir], { stdio: "pipe" });
-    const jsonChecked = validateJsonRecursive(stagingDir);
+    const jsonChecked = assertNoSymlinksAndValidateJson(stagingDir);
 
     if (targetExistsAndNonEmpty) {
       const stamp = new Date().toISOString().replace(/[-:.]/g, "").slice(0, 15) + "Z";

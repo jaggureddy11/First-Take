@@ -6,7 +6,9 @@ import {
   getUserQuotaUsage,
   readUserDictionary,
   recordCaptionUsage,
+  releaseCaptionReservation,
   requireProjectAccess,
+  reserveCaptionSeconds,
 } from "@/lib/server/auth";
 import { enqueueJob } from "@/lib/server/jobs";
 import { getProjectSourcePath, saveTranscript } from "@/lib/server/project-store";
@@ -41,19 +43,24 @@ export async function POST(req: Request, ctx: Ctx) {
       return NextResponse.json({ error: "Invalid transcription settings" }, { status: 400 });
     }
 
+    const useSarvam = Boolean(process.env.SARVAM_API_KEY?.trim());
     const estSec = Math.max(1, project.sourceMedia.durationMs / 1000);
-    const usage = getUserQuotaUsage(user);
-    if ((usage.captionSecondsUsed + estSec) / 60 > usage.monthlyCaptionMinutesLimit) {
-      return NextResponse.json(
-        {
-          error: `Monthly caption limit reached (${usage.captionMinutesUsed} / ${usage.monthlyCaptionMinutesLimit} min used).`,
-        },
-        { status: 429 },
-      );
+    let reservationId: string | null = null;
+    if (useSarvam) {
+      const resv = reserveCaptionSeconds(user, estSec);
+      if (!resv) {
+        const usage = getUserQuotaUsage(user);
+        return NextResponse.json(
+          {
+            error: `Monthly caption limit reached (${usage.captionMinutesUsed} / ${usage.monthlyCaptionMinutesLimit} min used).`,
+          },
+          { status: 429 },
+        );
+      }
+      reservationId = resv.reservationId;
     }
 
     const sourcePath = getProjectSourcePath(id, project.sourceMedia.filename);
-    const useSarvam = Boolean(process.env.SARVAM_API_KEY?.trim());
     const userDict = parsed.data.applyDictionary ? readUserDictionary(user) : {};
 
     const job = enqueueJob(
@@ -61,6 +68,7 @@ export async function POST(req: Request, ctx: Ctx) {
       "transcribe",
       "Queued for captions…",
       async (handle) => {
+        let billedSec = 0;
         try {
           const transcriber = useSarvam ? new SarvamTranscriber() : new WhisperCppTranscriber();
           const transcript = await transcriber.transcribe({
@@ -72,15 +80,23 @@ export async function POST(req: Request, ctx: Ctx) {
             dictionary: userDict,
             signal: handle.signal,
             onProgress: (pct, msg) => handle.update(pct, msg),
+            onChunkBilled: useSarvam
+              ? (sec) => {
+                  billedSec += sec;
+                  recordCaptionUsage(user.id, sec);
+                }
+              : undefined,
           });
           saveTranscript(id, transcript);
-          if (transcript.words.length > 0 && useSarvam) {
-            recordCaptionUsage(user.id, transcript.audioDurationSec || estSec);
+          if (useSarvam && billedSec === 0 && transcript.audioDurationSec > 0 && !transcript.notice?.includes("No speech")) {
+            recordCaptionUsage(user.id, transcript.audioDurationSec);
           }
           handle.complete({ transcript });
         } catch (err) {
           const friendly = formatFriendlyServiceError(err);
           handle.fail(new Error(friendly.message));
+        } finally {
+          if (reservationId) releaseCaptionReservation(reservationId);
         }
       },
       user.id,

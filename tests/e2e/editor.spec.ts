@@ -179,12 +179,28 @@ test.describe.serial("Stage 2 + Stage 4: auth isolation, editor & export verific
     expect((await request.get("/api/projects")).status()).toBe(401);
     expect((await request.get("/api/dictionary")).status()).toBe(401);
     expect((await request.get("/api/trash")).status()).toBe(401);
-    expect((await request.get("/api/health")).status()).toBe(200);
+    expect((await request.get("/api/models/face_landmarker.task")).status()).toBe(401);
+    const healthJson = (await (await request.get("/api/health")).json()) as Record<string, unknown>;
+    expect(healthJson).toEqual({ ok: true, status: "healthy" });
+
+    // Proxied/remote setup attempt MUST be rejected (C1).
+    const remoteSetup = await request.post("/api/auth/setup", {
+      headers: { "x-forwarded-for": "203.0.113.10", "cf-ray": "fake-ray" },
+      data: { name: "Attacker", email: "evil@example.test", password: "Password123!" },
+    });
+    expect(remoteSetup.status()).toBe(403);
 
     const setupRes = await request.post("/api/auth/setup", {
       data: { name: "Owner", email: OWNER_EMAIL, password: OWNER_PASSWORD },
     });
     expect(setupRes.status()).toBe(201);
+
+    // Cross-origin CSRF POST MUST be rejected (H10).
+    const csrfRes = await request.post("/api/projects", {
+      headers: { origin: "https://evil.example" },
+      data: { title: "CSRF", format: "reel" },
+    });
+    expect(csrfRes.status()).toBe(403);
 
     const dupSetup = await request.post("/api/auth/setup", {
       data: { name: "Attacker", email: "evil@example.test", password: "Password123!" },
@@ -260,11 +276,18 @@ test.describe.serial("Stage 2 + Stage 4: auth isolation, editor & export verific
         "x-total-chunks": "2",
         "x-total-bytes": String(mp4Buf.length),
         "x-firsttake-ext": "mp4",
+        "x-firsttake-mime": "text/html",
       },
       data: mp4Buf.subarray(mid),
     });
     expect(c1.status()).toBe(201);
     expect((await c1.json()).complete).toBe(true);
+
+    // Server must ignore spoofed x-firsttake-mime and enforce CSP sandbox + video/mp4 (H3).
+    const ownerMediaRes = await request.get(`/api/projects/${ownerProj.id}/media`);
+    expect(ownerMediaRes.status()).toBe(200);
+    expect(ownerMediaRes.headers()["content-type"]).toBe("video/mp4");
+    expect(ownerMediaRes.headers()["content-security-policy"]).toContain("sandbox");
 
     // Friend still cannot fetch the newly uploaded chunked recording!
     expect((await friendReq.get(`/api/projects/${ownerProj.id}/media`)).status()).toBe(404);

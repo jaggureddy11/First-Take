@@ -16,6 +16,7 @@ import {
 } from "@/lib/schemas/project";
 import { TranscriptSchema, type Transcript } from "@/lib/schemas/transcript";
 import type { AspectRatio } from "@/lib/framing";
+import { minimalChildEnv } from "@/lib/server/child-env";
 
 const execFileAsync = promisify(execFile);
 
@@ -199,6 +200,7 @@ export function createProject(input: {
   aspectRatio?: AspectRatio;
   ownerId?: string;
   brand?: BrandKit;
+  allowGlobalAssets?: boolean;
 }): Project {
   ensureDir(getProjectsDir());
   const id = createProjectId();
@@ -210,6 +212,7 @@ export function createProject(input: {
       ? `Reel ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
       : `YouTube ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
 
+  const canUseGlobal = input.allowGlobalAssets ?? !input.ownerId;
   const project: Project = ProjectSchema.parse({
     version: 1,
     id,
@@ -223,7 +226,7 @@ export function createProject(input: {
       cropOffsetY: 0.5,
       rotationDeg: 0,
     },
-    brand: input.brand ?? getGlobalBrand(),
+    brand: input.brand ?? (canUseGlobal ? getGlobalBrand() : DEFAULT_BRAND_KIT),
     createdAtIso: now,
     updatedAtIso: now,
   });
@@ -233,7 +236,7 @@ export function createProject(input: {
   ensureDir(getProjectAssetsDir(id));
   ensureDir(getProjectExportsDir(id));
 
-  // Copy any global brand assets into this project so new projects never 404 on inherited filenames.
+  // Only copy global brand assets for owner/single-user creation (never leak owner assets to members).
   const syncedBrand = { ...project.brand };
   const slots = ["logo", "channelImage", "musicTrack", "sfxTrack"] as const;
   for (const slot of slots) {
@@ -241,7 +244,7 @@ export function createProject(input: {
     if (!asset) continue;
     const globalFile = path.join(getGlobalBrandAssetsDir(), sanitizeFilename(asset.filename));
     const localFile = path.join(getProjectAssetsDir(id), sanitizeFilename(asset.filename));
-    if (fs.existsSync(globalFile)) {
+    if (canUseGlobal && fs.existsSync(globalFile)) {
       fs.copyFileSync(globalFile, localFile);
     } else if (!fs.existsSync(localFile)) {
       syncedBrand[slot] = null;
@@ -442,13 +445,30 @@ export function permanentlyDeleteFromTrash(id: string): boolean {
   return true;
 }
 
-export function getProjectSourcePath(id: string, filename = "source.mp4"): string {
-  const safeName = sanitizeFilename(filename);
-  const full = path.resolve(getProjectDir(id), safeName);
-  if (!full.startsWith(getProjectDir(id) + path.sep)) {
+function assertNoSymlinkInside(baseDir: string, fullPath: string): string {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedFull = path.resolve(fullPath);
+  if (!resolvedFull.startsWith(resolvedBase + path.sep)) {
     throw new Error("Path traversal blocked");
   }
-  return full;
+  if (fs.existsSync(resolvedFull)) {
+    const st = fs.lstatSync(resolvedFull);
+    if (st.isSymbolicLink()) {
+      throw new Error("Path traversal blocked");
+    }
+    const realBase = fs.realpathSync(resolvedBase);
+    const realFull = fs.realpathSync(resolvedFull);
+    if (!realFull.startsWith(realBase + path.sep)) {
+      throw new Error("Path traversal blocked");
+    }
+  }
+  return resolvedFull;
+}
+
+export function getProjectSourcePath(id: string, filename = "source.mp4"): string {
+  const dir = getProjectDir(id);
+  const safeName = sanitizeFilename(filename);
+  return assertNoSymlinkInside(dir, path.join(dir, safeName));
 }
 
 export function readTranscript(id: string): Transcript | null {
@@ -521,15 +541,21 @@ export function appendExportRecord(id: string, record: ExportRecord): Project | 
 
 export async function probeMediaFile(filePath: string): Promise<Partial<SourceMedia>> {
   try {
-    const { stdout } = await execFileAsync("ffprobe", [
-      "-v",
-      "error",
-      "-show_format",
-      "-show_streams",
-      "-of",
-      "json",
-      filePath,
-    ]);
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-show_format",
+        "-show_streams",
+        "-of",
+        "json",
+        filePath,
+      ],
+      { env: minimalChildEnv() },
+    );
     const data = JSON.parse(stdout) as {
       format?: { duration?: string; size?: string };
       streams?: Array<{
@@ -572,14 +598,10 @@ export async function probeMediaFile(filePath: string): Promise<Partial<SourceMe
 
 export function resolveSafeAssetPath(id: string, filename: string): string {
   const dir = getProjectAssetsDir(id);
-  const full = path.resolve(dir, sanitizeFilename(filename));
-  if (!full.startsWith(dir + path.sep)) throw new Error("Path traversal blocked");
-  return full;
+  return assertNoSymlinkInside(dir, path.join(dir, sanitizeFilename(filename)));
 }
 
 export function resolveSafeExportPath(id: string, filename: string): string {
   const dir = getProjectExportsDir(id);
-  const full = path.resolve(dir, sanitizeFilename(filename));
-  if (!full.startsWith(dir + path.sep)) throw new Error("Path traversal blocked");
-  return full;
+  return assertNoSymlinkInside(dir, path.join(dir, sanitizeFilename(filename)));
 }

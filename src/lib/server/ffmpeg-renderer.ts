@@ -16,6 +16,7 @@ import { buildStandaloneOverlayDocument, escapeHtml } from "@/lib/composition/te
 import { computeCropBox, EXPORT_TARGETS } from "@/lib/framing";
 import type { Renderer, RenderExportInput } from "@/lib/providers/renderer";
 import type { ExportRecord } from "@/lib/schemas/project";
+import { minimalChildEnv } from "@/lib/server/child-env";
 import { resolveSafeAssetPath } from "@/lib/server/project-store";
 import { findChromeExecutable } from "@/lib/server/tools";
 
@@ -26,7 +27,7 @@ function runProc(
   onStderr?: (text: string) => void,
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args);
+    const child = spawn(cmd, args, { env: minimalChildEnv() });
     let stdout = "";
     let stderr = "";
     const onAbort = () => {
@@ -71,6 +72,8 @@ async function probeSourceMeta(filePath: string): Promise<{
   const { stdout } = await runProc("ffprobe", [
     "-v",
     "error",
+    "-protocol_whitelist",
+    "file",
     "-show_format",
     "-show_streams",
     "-of",
@@ -111,13 +114,14 @@ function fileToDataUrl(filePath: string): string | null {
     const mime =
       ext === ".png"
         ? "image/png"
-        : ext === ".svg"
-          ? "image/svg+xml"
-          : ext === ".webp"
-            ? "image/webp"
-            : ext === ".jpg" || ext === ".jpeg"
-              ? "image/jpeg"
-              : "application/octet-stream";
+        : ext === ".webp"
+          ? "image/webp"
+          : ext === ".jpg" || ext === ".jpeg"
+            ? "image/jpeg"
+            : ext === ".gif"
+              ? "image/gif"
+              : null;
+    if (!mime) return null;
     return `data:${mime};base64,${fs.readFileSync(filePath).toString("base64")}`;
   } catch {
     return null;
@@ -188,7 +192,7 @@ async function renderThumbnailWithTitle(params: {
   const fontCss = buildInlineFontCss();
   const safeTitle = escapeHtml(params.title.trim());
   const fontSize = Math.round(Math.min(params.width, params.height) * 0.085);
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;"><style>
 ${fontCss}
 *{box-sizing:border-box;margin:0;padding:0}
 body{width:${params.width}px;height:${params.height}px;overflow:hidden;position:relative;background:#000;font-family:"Instrument Sans","Noto Sans Devanagari","Noto Sans Kannada","Noto Sans Telugu","Noto Sans Tamil",sans-serif}
@@ -204,8 +208,10 @@ img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
     chromePath,
     [
       "--headless=new",
+      "--remote-debugging-address=127.0.0.1",
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profileDir}`,
+      "--host-resolver-rules=MAP * ~NOTFOUND",
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-gpu-sandbox",
@@ -213,7 +219,7 @@ img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
       `--window-size=${params.width},${params.height}`,
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: "ignore", env: minimalChildEnv() },
   );
   let ws: WebSocket | null = null;
   try {
@@ -322,8 +328,10 @@ async function renderOverlayConcatScript(params: {
     chromePath,
     [
       "--headless=new",
+      "--remote-debugging-address=127.0.0.1",
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profileDir}`,
+      "--host-resolver-rules=MAP * ~NOTFOUND",
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-gpu-sandbox",
@@ -331,7 +339,7 @@ async function renderOverlayConcatScript(params: {
       `--window-size=${width},${height}`,
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: "ignore", env: minimalChildEnv() },
   );
 
   const onAbort = () => {
@@ -744,7 +752,18 @@ export class FfmpegRenderer implements Renderer {
               target_offset?: string;
             };
             const inI = Number(stats.input_i);
-            if (Number.isFinite(inI) && inI > -70) {
+            const inTp = Number(stats.input_tp);
+            const inLra = Number(stats.input_lra);
+            const inThresh = Number(stats.input_thresh);
+            const inOff = Number(stats.target_offset);
+            if (
+              Number.isFinite(inI) &&
+              inI > -70 &&
+              Number.isFinite(inTp) &&
+              Number.isFinite(inLra) &&
+              Number.isFinite(inThresh) &&
+              Number.isFinite(inOff)
+            ) {
               await runProc(
                 "ffmpeg",
                 [
@@ -752,7 +771,7 @@ export class FfmpegRenderer implements Renderer {
                   "-v", "error",
                   "-i", baseOutputPath,
                   "-c:v", "copy",
-                  "-af", `loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=${stats.input_i}:measured_TP=${stats.input_tp}:measured_LRA=${stats.input_lra}:measured_thresh=${stats.input_thresh}:offset=${stats.target_offset}:linear=true`,
+                  "-af", `loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=${inI}:measured_TP=${inTp}:measured_LRA=${inLra}:measured_thresh=${inThresh}:offset=${inOff}:linear=true`,
                   "-c:a", "aac",
                   "-b:a", "192k",
                   "-ar", "48000",

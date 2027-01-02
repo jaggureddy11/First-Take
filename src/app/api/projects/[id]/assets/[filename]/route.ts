@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
 import { requireProjectAccess } from "@/lib/server/auth";
 import { resolveSafeAssetPath } from "@/lib/server/project-store";
@@ -32,16 +33,17 @@ export async function GET(req: Request, ctx: Ctx) {
     }
     const ext = path.extname(filePath).toLowerCase();
     const mime = MIME_BY_EXT[ext] || "application/octet-stream";
-    const buf = fs.readFileSync(filePath);
-    return new Response(buf, {
+    const stat = fs.statSync(filePath);
+    const stream = Readable.toWeb(fs.createReadStream(filePath)) as ReadableStream<Uint8Array>;
+    return new Response(stream, {
       status: 200,
       headers: {
         "Content-Type": mime,
-        "Content-Length": String(buf.length),
+        "Content-Length": String(stat.size),
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
         ...(mime === "application/octet-stream" ? { "Content-Disposition": "attachment" } : {}),
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": "private, max-age=3600",
       },
     });
   } catch {

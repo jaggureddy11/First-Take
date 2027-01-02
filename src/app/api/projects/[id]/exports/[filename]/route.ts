@@ -35,6 +35,14 @@ export async function GET(req: Request, ctx: Ctx) {
     const url = new URL(req.url);
     const download = url.searchParams.get("download") === "1";
 
+    const baseHeaders = {
+      "Content-Type": mime,
+      "Accept-Ranges": "bytes",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Cache-Control": "private, no-store",
+    };
+
     if (range && ext === ".mp4") {
       const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
       if (m) {
@@ -47,10 +55,9 @@ export async function GET(req: Request, ctx: Ctx) {
           return new Response(stream, {
             status: 206,
             headers: {
-              "Content-Type": mime,
+              ...baseHeaders,
               "Content-Length": String(end - start + 1),
               "Content-Range": `bytes ${start}-${end}/${total}`,
-              "Accept-Ranges": "bytes",
             },
           });
         }
@@ -63,9 +70,8 @@ export async function GET(req: Request, ctx: Ctx) {
     return new Response(stream, {
       status: 200,
       headers: {
-        "Content-Type": mime,
+        ...baseHeaders,
         "Content-Length": String(total),
-        "Accept-Ranges": "bytes",
         ...(download ? { "Content-Disposition": `attachment; filename="${path.basename(filePath)}"` } : {}),
       },
     });

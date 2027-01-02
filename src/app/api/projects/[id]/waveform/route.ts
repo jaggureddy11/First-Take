@@ -4,7 +4,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import { requireProjectAccess } from "@/lib/server/auth";
-import { getProjectDir, writeJsonAtomic } from "@/lib/server/project-store";
+import { minimalChildEnv } from "@/lib/server/child-env";
+import { getProjectDir, getProjectSourcePath, writeJsonAtomic } from "@/lib/server/project-store";
 
 const execFileAsync = promisify(execFile);
 
@@ -31,7 +32,7 @@ export async function GET(
 
   const projectDir = getProjectDir(id);
   const cachePath = path.join(projectDir, "waveform.json");
-  const sourcePath = path.join(projectDir, project.sourceMedia.filename);
+  const sourcePath = getProjectSourcePath(id, project.sourceMedia.filename);
   if (!fs.existsSync(sourcePath)) {
     return NextResponse.json({ error: "Source file missing" }, { status: 404 });
   }
@@ -53,6 +54,8 @@ export async function GET(
       [
         "-v",
         "error",
+        "-protocol_whitelist",
+        "file",
         "-i",
         sourcePath,
         "-vn",
@@ -64,7 +67,7 @@ export async function GET(
         "s16le",
         "pipe:1",
       ],
-      { encoding: "buffer", maxBuffer: 25 * 1024 * 1024 },
+      { encoding: "buffer", maxBuffer: 25 * 1024 * 1024, env: minimalChildEnv() },
     );
 
     const buf = stdout as Buffer;

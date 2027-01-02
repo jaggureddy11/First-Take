@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { formatFriendlyServiceError, requireProjectAccess } from "@/lib/server/auth";
+import { formatFriendlyServiceError, requireProjectAccess, tryConsumeAiRequestQuota } from "@/lib/server/auth";
 import { SarvamPlanner } from "@/lib/server/sarvam-planner";
 import { saveProject } from "@/lib/server/project-store";
 
@@ -31,6 +31,13 @@ export async function POST(req: Request, ctx: Ctx) {
       return NextResponse.json({ error: "Enter a short topic (at least 3 characters)." }, { status: 400 });
     }
 
+    if (!tryConsumeAiRequestQuota(access.user)) {
+      return NextResponse.json(
+        { error: "Monthly AI suggestion limit reached. Ask the owner to raise your limit." },
+        { status: 429 },
+      );
+    }
+
     const planner = new SarvamPlanner();
     const out = await planner.generateOutline({
       topic: parsed.data.topic,
@@ -52,7 +59,6 @@ export async function POST(req: Request, ctx: Ctx) {
 
     return NextResponse.json({
       project: nextProject,
-      modelId: out.modelId,
       elapsedMs: out.elapsedMs,
     });
   } catch (err) {

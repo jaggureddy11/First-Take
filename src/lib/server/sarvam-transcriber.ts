@@ -358,6 +358,7 @@ export class SarvamTranscriber implements Transcriber {
           keyterms,
           signal: options.signal,
         });
+        options.onChunkBilled?.(durSec);
 
         if (!detectedLanguage && data.language_code) {
           detectedLanguage = data.language_code;

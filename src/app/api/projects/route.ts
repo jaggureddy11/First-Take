@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { CreateProjectInputSchema } from "@/lib/schemas/project";
-import { isOwnerOfProject, requireUser } from "@/lib/server/auth";
+import { getUserBrand, isOwnerOfProject, requireUser } from "@/lib/server/auth";
 import { createProject, listProjects } from "@/lib/server/project-store";
 
 export const runtime = "nodejs";
@@ -31,7 +31,12 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
-    const project = createProject({ ...parsed.data, ownerId: auth.user.id });
+    const project = createProject({
+      ...parsed.data,
+      ownerId: auth.user.id,
+      brand: getUserBrand(auth.user),
+      allowGlobalAssets: auth.user.role === "owner",
+    });
     return NextResponse.json({ project }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

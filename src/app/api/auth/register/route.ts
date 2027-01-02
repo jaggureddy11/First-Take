@@ -9,6 +9,7 @@ import {
   recordFailedLogin,
   registerWithInvite,
 } from "@/lib/server/auth";
+import { assertSameOrigin } from "@/lib/server/csrf";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,8 +22,11 @@ const RegisterSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const csrfFail = assertSameOrigin(req);
+  if (csrfFail) return csrfFail;
+
   const rateKey = `reg:${getClientIp(req)}`;
-  const gate = checkLoginRateLimit(rateKey);
+  const gate = checkLoginRateLimit(rateKey, 10);
   if (!gate.allowed) {
     return NextResponse.json(
       { error: `Too many attempts. Wait ${gate.retryAfterSec}s and try again.` },

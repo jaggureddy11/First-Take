@@ -28,7 +28,10 @@ export async function POST(req: Request, ctx: Ctx) {
   if ("response" in access) return access.response;
   const project = access.project;
   try {
-
+    const contentLen = Number(req.headers.get("content-length") || 0);
+    if (contentLen > MAX_ASSET_BYTES + 2 * 1024 * 1024) {
+      return NextResponse.json({ error: "File must be between 1 byte and 50 MB" }, { status: 413 });
+    }
     const form = await req.formData();
     const slot = String(form.get("slot") || "");
     const licenseNote = String(form.get("licenseNote") || "User upload").slice(0, 240);

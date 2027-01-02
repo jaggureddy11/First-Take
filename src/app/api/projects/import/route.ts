@@ -9,9 +9,11 @@ import { createDefaultEdl } from "@/lib/edl";
 import type { AspectRatio } from "@/lib/framing";
 import {
   formatFriendlyServiceError,
+  getUserBrand,
   getUserQuotaUsage,
   requireUser,
 } from "@/lib/server/auth";
+import { minimalChildEnv } from "@/lib/server/child-env";
 import {
   createProject,
   discardIncompleteProject,
@@ -43,15 +45,21 @@ interface DetailedProbe {
 }
 
 async function inspectImportedFile(filePath: string): Promise<DetailedProbe> {
-  const { stdout } = await execFileAsync("ffprobe", [
-    "-v",
-    "error",
-    "-show_format",
-    "-show_streams",
-    "-of",
-    "json",
-    filePath,
-  ]);
+  const { stdout } = await execFileAsync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-protocol_whitelist",
+      "file",
+      "-show_format",
+      "-show_streams",
+      "-of",
+      "json",
+      filePath,
+    ],
+    { env: minimalChildEnv() },
+  );
   const data = JSON.parse(stdout) as {
     format?: { duration?: string };
     streams?: Array<{
@@ -158,31 +166,42 @@ export async function POST(req: Request) {
         { status: 413 },
       );
     }
-    if (contentLength > 0) {
-      const usage = getUserQuotaUsage(auth.user);
-      if (usage.storageBytesUsed + contentLength > usage.storageLimitBytes) {
-        return NextResponse.json(
-          { error: "Storage limit reached. Delete unused projects or ask the owner to raise your limit." },
-          { status: 507 },
-        );
-      }
+    const usage = getUserQuotaUsage(auth.user);
+    const remainingBytes = Math.max(0, usage.storageLimitBytes - usage.storageBytesUsed);
+    if (remainingBytes <= 0 || (contentLength > 0 && contentLength > remainingBytes)) {
+      return NextResponse.json(
+        { error: "Storage limit reached. Delete unused projects or ask the owner to raise your limit." },
+        { status: 507 },
+      );
     }
 
     const title = cleanTitleFromFilename(rawName);
-    const project = createProject({ title, format: "youtube", aspectRatio: "16:9", ownerId: auth.user.id });
+    const project = createProject({
+      title,
+      format: "youtube",
+      aspectRatio: "16:9",
+      ownerId: auth.user.id,
+      brand: getUserBrand(auth.user),
+      allowGlobalAssets: auth.user.role === "owner",
+    });
     createdProjectId = project.id;
 
     const targetMp4Path = getProjectSourcePath(project.id, "source.mp4");
     uploadTmpPath = path.join(path.dirname(targetMp4Path), `import-raw${ext}`);
     fs.mkdirSync(path.dirname(targetMp4Path), { recursive: true });
 
-    // Stream upload to disk while enforcing byte cap so RAM stays tiny.
+    // Stream upload to disk while enforcing byte cap & remaining user quota so RAM stays tiny.
     let bytesWritten = 0;
+    const cap = Math.min(MAX_IMPORT_BYTES, remainingBytes);
     const limiter = new Transform({
       transform(chunk: Buffer, _enc, cb) {
         bytesWritten += chunk.length;
         if (bytesWritten > MAX_IMPORT_BYTES) {
           cb(new Error("FILE_TOO_LARGE"));
+          return;
+        }
+        if (bytesWritten > cap) {
+          cb(new Error("QUOTA_EXCEEDED"));
           return;
         }
         cb(null, chunk);
@@ -216,24 +235,32 @@ export async function POST(req: Request) {
 
     if (isCompatibleMp4) {
       // Fast path: zero quality loss, instant +faststart remux for smooth scrubbing.
-      await execFileAsync("ffmpeg", [
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        uploadTmpPath,
-        "-c",
-        "copy",
-        "-movflags",
-        "+faststart",
-        targetMp4Path,
-      ]);
+      await execFileAsync(
+        "ffmpeg",
+        [
+          "-y",
+          "-v",
+          "error",
+          "-protocol_whitelist",
+          "file",
+          "-i",
+          uploadTmpPath,
+          "-c",
+          "copy",
+          "-movflags",
+          "+faststart",
+          targetMp4Path,
+        ],
+        { env: minimalChildEnv() },
+      );
     } else {
       // Normalize MOV/MKV/WebM/HEVC/ProRes/rotated video to browser-universal H.264/AAC MP4.
       const ffArgs = [
         "-y",
         "-v",
         "error",
+        "-protocol_whitelist",
+        "file",
         "-i",
         uploadTmpPath,
         "-c:v",
@@ -249,7 +276,7 @@ export async function POST(req: Request) {
         "+faststart",
         targetMp4Path,
       ];
-      await execFileAsync("ffmpeg", ffArgs);
+      await execFileAsync("ffmpeg", ffArgs, { env: minimalChildEnv() });
     }
 
     fs.rmSync(uploadTmpPath, { force: true });
@@ -303,6 +330,12 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: "File is larger than 1 GB. Please trim or compress it first." },
         { status: 413 },
+      );
+    }
+    if (msg === "QUOTA_EXCEEDED") {
+      return NextResponse.json(
+        { error: "Storage limit reached. Delete unused projects or ask the owner to raise your limit." },
+        { status: 507 },
       );
     }
     if (msg === "EMPTY_FILE") {

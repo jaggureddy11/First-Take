@@ -3,7 +3,7 @@ import { z } from "zod";
 import { buildRulesBasedEdlEvents } from "@/lib/ai/rules-director";
 import { buildOutputTimeline, createDefaultEdl } from "@/lib/edl";
 import { EdlIntensitySchema } from "@/lib/schemas/edl";
-import { formatFriendlyServiceError, requireProjectAccess } from "@/lib/server/auth";
+import { formatFriendlyServiceError, requireProjectAccess, tryConsumeAiRequestQuota } from "@/lib/server/auth";
 import { SarvamPlanner } from "@/lib/server/sarvam-planner";
 import { readEdl, readTranscript, saveEdl } from "@/lib/server/project-store";
 
@@ -133,7 +133,6 @@ export async function POST(req: Request, ctx: Ctx) {
           summary: quick.summary,
           rejectedCount: 0,
           rejectedReasons: [],
-          modelId: "rules-engine",
           elapsedMs: Date.now() - started,
         });
       }
@@ -164,12 +163,44 @@ export async function POST(req: Request, ctx: Ctx) {
         summary,
         rejectedCount: 0,
         rejectedReasons: [],
-        modelId: "rules-engine",
         elapsedMs: Date.now() - started,
       });
     }
 
-    // 3. Sarvam AI LLM mode (with safe rules fallback when mode === "auto")
+    // 3. Sarvam AI LLM mode (metered per user; safe rules fallback when mode === "auto")
+    if (!tryConsumeAiRequestQuota(access.user)) {
+      if (parsed.data.mode === "llm") {
+        return NextResponse.json(
+          { error: "Monthly AI suggestion limit reached. Instant rules still work." },
+          { status: 429 },
+        );
+      }
+      const ruleEvents = buildRulesBasedEdlEvents({
+        transcript,
+        edl: currentEdl,
+        brand: project.brand,
+        intensity: parsed.data.intensity,
+      });
+      const manualEvents = currentEdl.events.filter((ev) => ev.source === "manual");
+      const summary = `Monthly smart-edit limit reached — applied ${ruleEvents.length} instant rule-based edits instead.`;
+      const nextChat = [
+        ...currentEdl.chatHistory,
+        { id: `msg-a-${Date.now()}`, role: "assistant" as const, text: summary, createdAtIso: new Date().toISOString() },
+      ];
+      const saved = saveEdl(id, {
+        ...currentEdl,
+        intensity: parsed.data.intensity,
+        events: [...manualEvents, ...ruleEvents],
+        chatHistory: nextChat,
+      });
+      return NextResponse.json({
+        edl: saved,
+        summary,
+        rejectedCount: 0,
+        rejectedReasons: [],
+        elapsedMs: Date.now() - started,
+      });
+    }
     try {
       const planner = new SarvamPlanner();
       const out = await planner.proposeEditPlan({
@@ -206,7 +237,6 @@ export async function POST(req: Request, ctx: Ctx) {
         summary: out.summary,
         rejectedCount: out.rejectedCount,
         rejectedReasons: out.rejectedReasons,
-        modelId: out.modelId,
         elapsedMs: out.elapsedMs,
       });
     } catch (llmErr) {
@@ -234,7 +264,6 @@ export async function POST(req: Request, ctx: Ctx) {
         summary,
         rejectedCount: 0,
         rejectedReasons: [],
-        modelId: "rules-fallback",
         elapsedMs: Date.now() - started,
       });
     }

@@ -11,6 +11,7 @@ export interface TranscribeOptions {
   dictionary?: Record<string, string>;
   signal?: AbortSignal;
   onProgress?: (percent: number, message: string) => void;
+  onChunkBilled?: (seconds: number) => void;
 }
 
 export interface Transcriber {

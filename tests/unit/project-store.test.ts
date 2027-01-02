@@ -157,7 +157,7 @@ describe("project-store data safety (isolated temp dir)", () => {
     expect(() =>
       execFileSync(
         "node",
-        ["scripts/restore.mjs", "--archive", evilTar, "--data-dir", path.join(tmpRoot, "restored3")],
+        ["scripts/restore.mjs", "--archive", evilTar, "--data-dir", path.join(tmpRoot, "restored3"), "--allow-unsigned"],
         { stdio: "pipe" },
       ),
     ).toThrow();

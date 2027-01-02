@@ -12,7 +12,7 @@ export async function GET(req: Request, ctx: Ctx) {
   if ("response" in auth) return auth.response;
   const { jobId } = await ctx.params;
   const job = getJob(jobId);
-  if (!job || (job.ownerId && job.ownerId !== auth.user.id && auth.user.role !== "owner")) {
+  if (!job || (job.ownerId ? job.ownerId !== auth.user.id && auth.user.role !== "owner" : auth.user.role !== "owner")) {
     return NextResponse.json({ error: "Job not found" }, { status: 404 });
   }
   return NextResponse.json({ job });
@@ -23,7 +23,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
   if ("response" in auth) return auth.response;
   const { jobId } = await ctx.params;
   const job = getJob(jobId);
-  if (!job || (job.ownerId && job.ownerId !== auth.user.id && auth.user.role !== "owner")) {
+  if (!job || (job.ownerId ? job.ownerId !== auth.user.id && auth.user.role !== "owner" : auth.user.role !== "owner")) {
     return NextResponse.json({ error: "Job not found" }, { status: 404 });
   }
   const cancelled = cancelJob(jobId);

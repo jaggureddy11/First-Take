@@ -190,15 +190,18 @@ export default function LoginPage() {
 
           {setupRequired && setupTokenRequired && (
             <label className="block space-y-1 text-xs">
-              <span className="text-[var(--muted-light)]">Admin setup token</span>
+              <span className="text-[var(--muted-light)]">One-time setup code</span>
               <input
                 type="password"
                 required
                 value={setupToken}
                 onChange={(e) => setSetupToken(e.target.value)}
-                placeholder="FIRSTTAKE_ADMIN_SETUP_TOKEN"
+                placeholder="Shown in the server terminal"
                 className="w-full rounded border border-[var(--line-light)] bg-[var(--bg-light)] px-3 py-2 text-sm"
               />
+              <span className="block text-[11px] text-[var(--muted-light)]">
+                To prevent strangers from claiming your studio, create the owner account from this Mac or enter the one-time code printed in the server terminal.
+              </span>
             </label>
           )}
 

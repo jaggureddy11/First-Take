@@ -80,6 +80,10 @@ export async function POST(req: Request, ctx: Ctx) {
           const exportsDone = [];
           const ratios = parsed.data.ratios;
           for (let i = 0; i < ratios.length; i++) {
+            const curUsage = getUserQuotaUsage(user);
+            if (curUsage.storageBytesUsed >= curUsage.storageLimitBytes) {
+              throw new Error("Storage limit reached. Delete old exports or projects before exporting.");
+            }
             const ratio = ratios[i]!;
             const rec = await renderer.render({
               projectId: id,

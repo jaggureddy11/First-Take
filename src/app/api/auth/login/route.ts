@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  authenticateUser,
+  authenticateUserAsync,
   buildSessionCookieHeader,
-  checkLoginRateLimit,
-  clearFailedLogins,
+  checkMultiLoginRateLimit,
+  clearMultiFailedLogins,
   createSession,
   getClientIp,
   getUserQuotaUsage,
-  recordFailedLogin,
+  recordMultiFailedLogin,
 } from "@/lib/server/auth";
+import { assertSameOrigin } from "@/lib/server/csrf";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,6 +21,9 @@ const LoginSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const csrfFail = assertSameOrigin(req);
+  if (csrfFail) return csrfFail;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -32,8 +36,8 @@ export async function POST(req: Request) {
   }
 
   const email = parsed.data.email.trim().toLowerCase();
-  const rateKey = `${getClientIp(req)}:${email}`;
-  const gate = checkLoginRateLimit(rateKey);
+  const ip = getClientIp(req);
+  const gate = checkMultiLoginRateLimit(ip, email);
   if (!gate.allowed) {
     return NextResponse.json(
       { error: `Too many failed sign-in attempts. Try again in ${gate.retryAfterSec}s.` },
@@ -41,13 +45,13 @@ export async function POST(req: Request) {
     );
   }
 
-  const user = authenticateUser(email, parsed.data.password);
+  const user = await authenticateUserAsync(email, parsed.data.password);
   if (!user) {
-    recordFailedLogin(rateKey);
+    recordMultiFailedLogin(ip, email);
     return NextResponse.json({ error: "Incorrect email or password." }, { status: 401 });
   }
 
-  clearFailedLogins(rateKey);
+  clearMultiFailedLogins(ip, email);
   const session = createSession(user.id);
   const res = NextResponse.json({ user, usage: getUserQuotaUsage(user) });
   res.headers.set("Set-Cookie", buildSessionCookieHeader(req, session.rawToken));

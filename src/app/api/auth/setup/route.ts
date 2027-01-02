@@ -2,12 +2,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
   buildSessionCookieHeader,
+  checkLoginRateLimit,
   createOwnerUser,
   createSession,
+  getClientIp,
   getUserQuotaUsage,
   hasAnyUsers,
-  verifyAdminSetupToken,
+  recordFailedLogin,
+  verifyOwnerSetupAccess,
 } from "@/lib/server/auth";
+import { assertSameOrigin } from "@/lib/server/csrf";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,12 +24,27 @@ const SetupSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const csrfFail = assertSameOrigin(req);
+  if (csrfFail) return csrfFail;
+
+  const rateKey = `setup:${getClientIp(req)}`;
+  const gate = checkLoginRateLimit(rateKey, 8);
+  const globalGate = checkLoginRateLimit("setup:global", 16);
+  if (!gate.allowed || !globalGate.allowed) {
+    const wait = Math.max(gate.retryAfterSec, globalGate.retryAfterSec);
+    return NextResponse.json(
+      { error: `Too many setup attempts. Try again in ${wait}s.` },
+      { status: 429, headers: { "Retry-After": String(wait) } },
+    );
+  }
+
   if (hasAnyUsers()) {
     return NextResponse.json(
       { error: "Owner account is already set up. Use an invite code to join." },
       { status: 403 },
     );
   }
+
   let body: unknown;
   try {
     body = await req.json();
@@ -39,8 +58,14 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  if (!verifyAdminSetupToken(parsed.data.setupToken || "")) {
-    return NextResponse.json({ error: "Invalid setup token." }, { status: 403 });
+
+  if (!verifyOwnerSetupAccess(req, parsed.data.setupToken || "")) {
+    recordFailedLogin(rateKey);
+    recordFailedLogin("setup:global");
+    return NextResponse.json(
+      { error: "Owner setup must be done from this Mac or with the one-time code shown in the server terminal." },
+      { status: 403 },
+    );
   }
 
   try {

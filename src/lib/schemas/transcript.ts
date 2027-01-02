@@ -118,6 +118,13 @@ export const TranscriptRepeatSchema = z.object({
 });
 export type TranscriptRepeat = z.infer<typeof TranscriptRepeatSchema>;
 
+export const AppliedDictionaryEntrySchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  count: z.number().int().min(1),
+});
+export type AppliedDictionaryEntry = z.infer<typeof AppliedDictionaryEntrySchema>;
+
 export const TranscriptSchema = z.object({
   version: z.literal(1),
   language: CaptionLanguageSchema,
@@ -131,5 +138,7 @@ export const TranscriptSchema = z.object({
   words: z.array(TranscriptWordSchema),
   pauses: z.array(TranscriptPauseSchema).default([]),
   repeats: z.array(TranscriptRepeatSchema).default([]),
+  notice: z.string().nullable().optional(),
+  appliedDictionary: z.array(AppliedDictionaryEntrySchema).optional(),
 });
 export type Transcript = z.infer<typeof TranscriptSchema>;

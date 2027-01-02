@@ -17,6 +17,7 @@ const TranscribeBodySchema = z.object({
   language: CaptionLanguageSchema.default("en"),
   tier: z.enum(["draft", "accurate"]).default("draft"),
   customWords: z.array(z.string().max(60)).max(50).default([]),
+  applyDictionary: z.boolean().default(false),
 });
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -48,6 +49,7 @@ export async function POST(req: Request, ctx: Ctx) {
         language: parsed.data.language,
         tier: parsed.data.tier,
         customWords: parsed.data.customWords,
+        applyDictionary: parsed.data.applyDictionary,
         signal: job.signal,
         onProgress: (pct, msg) => job.update(pct, msg),
       })

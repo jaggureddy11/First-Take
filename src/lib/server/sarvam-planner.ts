@@ -10,7 +10,9 @@ import type {
 import { EdlEventSchema, EdlSchema, type Edl, type EdlEvent } from "@/lib/schemas/edl";
 
 const SARVAM_CHAT_URL = "https://api.sarvam.ai/v1/chat/completions";
-const SARVAM_CHAT_MODEL = process.env.SARVAM_CHAT_MODEL || "sarvam-105b-conversations";
+function getSarvamChatModel(): string {
+  return process.env.SARVAM_CHAT_MODEL?.trim() || "sarvam-105b-conversations";
+}
 
 const OutlineResponseSchema = z.object({
   outline: z.array(z.string().min(1).max(220)).min(2).max(8),
@@ -73,7 +75,7 @@ async function callSarvamChatJson(
       },
       signal: combinedSignal,
       body: JSON.stringify({
-        model: SARVAM_CHAT_MODEL,
+        model: getSarvamChatModel(),
         temperature: 0.2,
         max_tokens: 900,
         messages: [
@@ -109,7 +111,7 @@ async function callSarvamChatJson(
 
   return {
     raw: extractJsonObject(content),
-    modelId: data.model || SARVAM_CHAT_MODEL,
+    modelId: data.model || getSarvamChatModel(),
     elapsedMs: Date.now() - start,
   };
 }

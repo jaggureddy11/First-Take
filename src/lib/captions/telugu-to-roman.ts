@@ -433,6 +433,44 @@ export function sanitizeWhisperWords(rawWords: readonly TranscriptWord[]): Trans
   return fixed;
 }
 
+export interface AppliedReplacement {
+  from: string;
+  to: string;
+  count: number;
+}
+
+/**
+ * Applies user custom dictionary replacements (case-insensitive whole-word match)
+ * and tracks every replacement made so the UI never silently rewrites words.
+ */
+export function applyCustomDictionaryTracked(
+  words: readonly TranscriptWord[],
+  dictionary: Readonly<Record<string, string>>,
+): { words: TranscriptWord[]; applied: AppliedReplacement[] } {
+  const entries = Object.entries(dictionary);
+  if (entries.length === 0) return { words: [...words], applied: [] };
+  const lowerMap = new Map<string, { from: string; to: string }>();
+  for (const [k, v] of entries) {
+    const key = k.trim().toLowerCase();
+    if (key && v.trim()) lowerMap.set(key, { from: k.trim(), to: v.trim() });
+  }
+  const counts = new Map<string, AppliedReplacement>();
+  const nextWords = words.map((w) => {
+    const m = /^([^\p{L}\p{M}\p{N}]*)([\s\S]*?)([^\p{L}\p{M}\p{N}]*)$/u.exec(w.text);
+    const lead = m?.[1] ?? "";
+    const core = m?.[2] ?? w.text;
+    const trail = m?.[3] ?? "";
+    const hit = lowerMap.get(core.toLowerCase());
+    if (!hit) return w;
+    const k = hit.from.toLowerCase();
+    const cur = counts.get(k);
+    if (cur) cur.count += 1;
+    else counts.set(k, { from: hit.from, to: hit.to, count: 1 });
+    return { ...w, text: `${lead}${hit.to}${trail}` };
+  });
+  return { words: nextWords, applied: Array.from(counts.values()) };
+}
+
 /**
  * Applies user custom dictionary replacements (case-insensitive whole-word match)
  * to transcribed words.
@@ -441,20 +479,5 @@ export function applyCustomDictionary(
   words: readonly TranscriptWord[],
   dictionary: Readonly<Record<string, string>>,
 ): TranscriptWord[] {
-  const entries = Object.entries(dictionary);
-  if (entries.length === 0) return [...words];
-  const lowerMap = new Map<string, string>();
-  for (const [k, v] of entries) {
-    const key = k.trim().toLowerCase();
-    if (key && v.trim()) lowerMap.set(key, v.trim());
-  }
-  return words.map((w) => {
-    const m = /^([^\p{L}\p{M}\p{N}]*)([\s\S]*?)([^\p{L}\p{M}\p{N}]*)$/u.exec(w.text);
-    const lead = m?.[1] ?? "";
-    const core = m?.[2] ?? w.text;
-    const trail = m?.[3] ?? "";
-    const hit = lowerMap.get(core.toLowerCase());
-    if (!hit) return w;
-    return { ...w, text: `${lead}${hit}${trail}` };
-  });
+  return applyCustomDictionaryTracked(words, dictionary).words;
 }

@@ -67,3 +67,83 @@ export function planSilenceAwareChunks(
 
   return chunks;
 }
+
+const NON_SPEECH_REGEX =
+  /^(\[.*\]|\(.*\)|♪+|♫+|\*.*\*|(music|singing|applause|laughter|silence|noise|inaudible|foreign\s+language))$/i;
+
+/**
+ * Strips non-speech hallucination markers (e.g. "[music]", "(singing in foreign language)", "♪").
+ * Returns kept speech tokens plus how many markers were stripped so callers can show an honest notice.
+ */
+export function filterNonSpeechWords<T extends { text: string }>(
+  words: readonly T[],
+): { kept: T[]; strippedCount: number } {
+  const kept: T[] = [];
+  let strippedCount = 0;
+  let insideParen = false;
+  let insideBracket = false;
+  for (const w of words) {
+    const t = w.text.trim();
+    if (!t) continue;
+    if (t.startsWith("(") && !t.endsWith(")")) {
+      insideParen = true;
+      strippedCount += 1;
+      continue;
+    }
+    if (insideParen) {
+      strippedCount += 1;
+      if (t.endsWith(")")) insideParen = false;
+      continue;
+    }
+    if (t.startsWith("[") && !t.endsWith("]")) {
+      insideBracket = true;
+      strippedCount += 1;
+      continue;
+    }
+    if (insideBracket) {
+      strippedCount += 1;
+      if (t.endsWith("]")) insideBracket = false;
+      continue;
+    }
+    if (NON_SPEECH_REGEX.test(t) || /^[♪♫\s.,!?-]+$/.test(t)) {
+      strippedCount += 1;
+      continue;
+    }
+    kept.push(w);
+  }
+  return { kept, strippedCount };
+}
+
+/**
+ * Deduplicates echoed boundary words across chunk seams and enforces monotonic timestamps.
+ */
+export function dedupeChunkBoundaryWords<T extends { id: string; text: string; startSec: number; endSec: number }>(
+  words: readonly T[],
+  seamTimesSec: readonly number[],
+): { words: T[]; dedupedCount: number } {
+  const out: T[] = [];
+  let dedupedCount = 0;
+  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+  for (const raw of words) {
+    const prev = out[out.length - 1];
+    if (prev) {
+      const nearSeam = seamTimesSec.some(
+        (seam) => Math.abs(raw.startSec - seam) <= 0.6 || Math.abs(prev.endSec - seam) <= 0.6,
+      );
+      const closeInTime = raw.startSec - prev.endSec <= 0.35;
+      if (nearSeam && closeInTime && norm(raw.text) && norm(raw.text) === norm(prev.text)) {
+        dedupedCount += 1;
+        continue;
+      }
+      const startSec = Math.max(prev.startSec, Number(raw.startSec.toFixed(3)));
+      const endSec = Math.max(startSec + 0.04, Number(raw.endSec.toFixed(3)));
+      out.push({ ...raw, startSec, endSec });
+    } else {
+      const startSec = Math.max(0, Number(raw.startSec.toFixed(3)));
+      const endSec = Math.max(startSec + 0.04, Number(raw.endSec.toFixed(3)));
+      out.push({ ...raw, startSec, endSec });
+    }
+  }
+  return { words: out, dedupedCount };
+}

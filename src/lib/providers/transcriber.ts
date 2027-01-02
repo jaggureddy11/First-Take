@@ -7,6 +7,7 @@ export interface TranscribeOptions {
   language: CaptionLanguage;
   tier: TranscriberTier;
   customWords?: string[];
+  applyDictionary?: boolean;
   signal?: AbortSignal;
   onProgress?: (percent: number, message: string) => void;
 }

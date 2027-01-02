@@ -82,6 +82,7 @@ export default function EditPage() {
   // Captioning controls
   const [language, setLanguage] = useState<CaptionLanguage>("auto");
   const [customWordsRaw, setCustomWordsRaw] = useState("");
+  const [applyDictionary, setApplyDictionary] = useState(false);
   const [transcribeJob, setTranscribeJob] = useState<JobStatus | null>(null);
   const [editingWordId, setEditingWordId] = useState<string | null>(null);
   const [editingWordText, setEditingWordText] = useState("");
@@ -444,7 +445,7 @@ export default function EditPage() {
     const res = await fetch(`/api/projects/${id}/transcribe`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ language, tier: "accurate", customWords }),
+      body: JSON.stringify({ language, tier: "accurate", customWords, applyDictionary }),
     });
     const body = (await res.json().catch(() => ({}))) as { jobId?: string; error?: string };
     if (!res.ok || !body.jobId) {
@@ -1293,7 +1294,18 @@ export default function EditPage() {
                 <summary className="cursor-pointer select-none hover:text-[var(--stage-fg)]">
                   Saved replacements ({Object.keys(dictionary).length})
                 </summary>
-                <div className="mt-1.5 max-h-28 space-y-1 overflow-y-auto rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-1.5">
+                <div className="mt-1.5 max-h-32 space-y-1.5 overflow-y-auto rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-1.5">
+                  {Object.keys(dictionary).length > 0 && (
+                    <label className="flex items-center gap-1.5 border-b border-[var(--stage-line)] pb-1 text-[10px] text-[var(--stage-fg)]">
+                      <input
+                        type="checkbox"
+                        checked={applyDictionary}
+                        onChange={(e) => setApplyDictionary(e.target.checked)}
+                        className="accent-[var(--stage-fg)]"
+                      />
+                      Apply automatically on next caption run
+                    </label>
+                  )}
                   {Object.keys(dictionary).length === 0 ? (
                     <p className="text-[10px]">Double-click any word and Save to remember fixes here.</p>
                   ) : (
@@ -1362,9 +1374,22 @@ export default function EditPage() {
               )}
               {error && <p className="text-[11px] text-[var(--stage-fg)]">{error}</p>}
               {transcript && transcribeJob?.status !== "running" && (
-                <p className="text-[11px] text-[var(--stage-muted)] tabular-nums">
-                  {transcript.words.length} words · {(transcript.elapsedMs / 1000).toFixed(1)}s
-                </p>
+                <div className="space-y-1">
+                  <p className="text-[11px] text-[var(--stage-muted)] tabular-nums">
+                    {transcript.words.length} words · {(transcript.elapsedMs / 1000).toFixed(1)}s
+                  </p>
+                  {transcript.notice && (
+                    <p className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1 text-[11px] text-[var(--stage-fg)]">
+                      {transcript.notice}
+                    </p>
+                  )}
+                  {transcript.appliedDictionary && transcript.appliedDictionary.length > 0 && (
+                    <p className="text-[10px] text-[var(--stage-muted)]">
+                      Saved replacements applied:{" "}
+                      {transcript.appliedDictionary.map((e) => `${e.from}→${e.to} (${e.count})`).join(", ")}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
 

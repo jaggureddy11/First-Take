@@ -2,8 +2,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { planSilenceAwareChunks } from "@/lib/captions/audio-chunker";
-import { applyCustomDictionary, transliterateWordToRoman } from "@/lib/captions/telugu-to-roman";
+import {
+  dedupeChunkBoundaryWords,
+  filterNonSpeechWords,
+  planSilenceAwareChunks,
+} from "@/lib/captions/audio-chunker";
+import {
+  applyCustomDictionaryTracked,
+  transliterateWordToRoman,
+} from "@/lib/captions/telugu-to-roman";
 import { applyTranscriptHeuristics, mergePauses, roundSec } from "@/lib/edl";
 import type { TranscribeOptions, Transcriber } from "@/lib/providers/transcriber";
 import type {
@@ -87,6 +94,26 @@ function mapSarvamLanguage(lang: CaptionLanguage): {
     case "auto":
     default:
       return { languageCode: "unknown", mode: "codemix", romanizeIndic: true };
+  }
+}
+
+async function measureRawVolumeDb(
+  audioPath: string,
+  signal?: AbortSignal,
+): Promise<{ meanDb: number; maxDb: number }> {
+  try {
+    const { stderr } = await runFfmpeg(
+      ["-hide_banner", "-i", audioPath, "-vn", "-af", "volumedetect", "-f", "null", "-"],
+      signal,
+    );
+    const meanRaw = /mean_volume:\s*(-?\d+(?:\.\d+)?|-inf)\s*dB/.exec(stderr)?.[1];
+    const maxRaw = /max_volume:\s*(-?\d+(?:\.\d+)?|-inf)\s*dB/.exec(stderr)?.[1];
+    return {
+      meanDb: !meanRaw || meanRaw === "-inf" ? -100 : Number(meanRaw),
+      maxDb: !maxRaw || maxRaw === "-inf" ? -100 : Number(maxRaw),
+    };
+  } catch {
+    return { meanDb: -20, maxDb: -6 };
   }
 }
 
@@ -222,7 +249,11 @@ export class SarvamTranscriber implements Transcriber {
     const normWav = path.join(tmpDir, "audio16k.wav");
 
     try {
-      options.onProgress?.(6, "Preparing audio…");
+      options.onProgress?.(6, "Checking audio level…");
+      // Check raw loudness BEFORE loudnorm so pure silence isn't boosted into hallucinated text.
+      const rawVol = await measureRawVolumeDb(options.audioPath, options.signal);
+      const isVirtuallySilent = rawVol.maxDb < -42 || rawVol.meanDb < -52;
+
       await runFfmpeg(
         [
           "-y",
@@ -246,11 +277,34 @@ export class SarvamTranscriber implements Transcriber {
 
       const wavStat = fs.statSync(normWav);
       const audioDurationSec = Math.max(0.1, roundSec(Math.max(0, wavStat.size - 44) / 32000));
+
+      if (isVirtuallySilent) {
+        options.onProgress?.(100, "No clear speech detected.");
+        return {
+          version: 1,
+          language: options.language,
+          detectedLanguage: null,
+          customWords: options.customWords ?? [],
+          modelId: `sarvam/${SARVAM_MODEL}`,
+          modelTier: "accurate",
+          elapsedMs: Date.now() - startTime,
+          audioDurationSec,
+          createdAtIso: new Date().toISOString(),
+          words: [],
+          pauses: [],
+          repeats: [],
+          notice:
+            "No clear speech detected (the audio was silent or the mic level was very low). Check your microphone and try again.",
+          appliedDictionary: [],
+        };
+      }
+
       const { languageCode, mode, romanizeIndic } = mapSarvamLanguage(options.language);
 
       // Detect real acoustic pauses FIRST so chunk boundaries land in quiet gaps (never mid-word).
       const acousticPauses = await detectAcousticPauses(normWav, audioDurationSec, options.signal);
       const chunks = planSilenceAwareChunks(audioDurationSec, acousticPauses);
+      const seamTimesSec = chunks.slice(0, -1).map((c) => c.endSec);
       const keyterms = (options.customWords ?? [])
         .map((w) => w.trim().slice(0, 64))
         .filter(Boolean);
@@ -345,13 +399,29 @@ export class SarvamTranscriber implements Transcriber {
         }
       }
 
+      // Strip non-speech tokens (singing/music markers) and dedupe chunk-boundary echoes.
+      const { kept: speechWords, strippedCount } = filterNonSpeechWords(allWords);
+      const { words: stitchedWords } = dedupeChunkBoundaryWords(speechWords, seamTimesSec);
+      const reindexed = stitchedWords.map((w, idx) => ({ ...w, id: `w${idx + 1}` }));
+
       // Convert ONLY non-Latin Indic tokens to Roman so English words & acronyms stay exact.
       const normalizedWords = romanizeIndic
-        ? allWords.map((w) => ({ ...w, text: transliterateWordToRoman(w.text) }))
-        : allWords;
+        ? reindexed.map((w) => ({ ...w, text: transliterateWordToRoman(w.text) }))
+        : reindexed;
 
-      const dict = readCustomDictionary();
-      const correctedWords = applyCustomDictionary(normalizedWords, dict);
+      // Never silently rewrite words: only apply saved dictionary when explicitly opted in.
+      const dict = options.applyDictionary ? readCustomDictionary() : {};
+      const { words: correctedWords, applied: appliedDictionary } =
+        applyCustomDictionaryTracked(normalizedWords, dict);
+
+      const notice =
+        correctedWords.length === 0
+          ? strippedCount > 0
+            ? "No clear speech detected — audio sounded like music, singing, or background noise."
+            : "No clear speech detected in this recording. Try speaking closer to the mic or reducing background noise."
+          : rawVol.meanDb < -34
+            ? "Audio was quite quiet — please review the captions carefully."
+            : null;
 
       const base: Transcript = applyTranscriptHeuristics({
         version: 1,
@@ -366,6 +436,8 @@ export class SarvamTranscriber implements Transcriber {
         words: correctedWords,
         pauses: [],
         repeats: [],
+        notice,
+        appliedDictionary,
       });
 
       options.onProgress?.(100, "Captions ready.");

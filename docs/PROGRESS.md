@@ -1,7 +1,7 @@
 # Progress — `firsttake` (`docs/GOAL.md`)
 
-**Updated:** 2 January 2027
-**Current Stage:** `docs/PRODUCTION.md` Stage 5 complete (multi-arch Dockerfile, Compose with healthcheck + nightly backup + log rotation, `docs/DEPLOY.md`, 2-core 2-min export benchmark = `60 s`). Next: Stage 6 (docs, CI, beginner guide, final report).
+**Updated:** 3 January 2027
+**Current Stage:** All 6 stages of `docs/PRODUCTION.md` complete (`docs/FINAL_REPORT.md` written). Open user-only items: WER reference text, `"gunde"→"undi"` decision, Docker host check, owner login & deployment.
 **Active Baseline:** `main` (verified `pnpm typecheck`, `11/11` files / `91/91` unit tests, `check:licenses` `90` pkgs, `next build` without `sharp`, `5/5` real-Chrome Playwright E2E)
 
 ## `docs/PRODUCTION.md` Checklist
@@ -10,7 +10,7 @@
 - [x] **Stage 3 — Caption & AI edit accuracy:** Benchmarked 5 real clips (`docs/STAGE_3_REPORT.md`): `codemix+keyterms` beat `translit` (preserved `K.S.`, dropped humming); `sarvam-105b-conversations` beat `sarvam-105b` (`5/5` valid JSON, `709 ms`, `18/18` anchored vs `0/5`). Pure silence & 440 Hz tone produced `0` words. Added pre-`loudnorm` volume guard, non-speech marker filter, chunk-seam dedupe, opt-in tracked dictionary (default `false`; `"gunde"→"undi"` untouched pending user confirmation). *(Open human input: reference transcripts for variant-insensitive WER across EN/Tenglish/Hinglish.)*
 - [x] **Stage 4 — Multi-user safety:** Added `src/lib/server/auth.ts` (`scrypt`, SHA-256-hashed `HttpOnly` sessions, invite-only signup, login rate limit), `/api/auth/*`, `/api/usage`, `/api/health`, `/login`, owner Invites UI + quota bar on `/`, strict ownership enforcement across all project/media/export/asset/SRT/waveform/trash/dictionary/brand/job routes (`404` on cross-user IDs), resumable `4 MB` chunked recording upload (`/api/projects/[id]/media/upload` + `src/lib/upload/chunked-upload.ts`, OPFS kept until complete), persisted concurrency-limited queue (`jobs.json`, `1` export / `2` transcribe, restart recovery), magic-byte validation + `sanitizeSvg()`, friendly `402`/`429`/`503`/`507` errors. Verified by `tests/unit/security-auth.test.ts` and `5/5` real-Chrome Playwright E2E (`55.8s`).
 - [x] **Stage 5 — Deployment:** Multi-stage `Dockerfile` (`node:26-bookworm-slim` + `ffmpeg` + `chromium`, non-root user, healthcheck, zero local AI models, `linux/amd64` + `linux/arm64`), `.dockerignore`, `docker-compose.yml` (localhost-bound port, persistent volume, `/api/health` check, `restart: unless-stopped`, rotated logs, nightly `backup` sidecar retaining 14 archives), `docs/DEPLOY.md` (Tailscale Serve HTTPS + Oracle Always Free ARM 2 OCPU / 12 GB limits & 7-day idle reclamation policy). Measured 2-min `9:16` export on 2 CPU threads (`-threads 2`): **`52 s` encode + `8 s` loudnorm = `60 s` total** (`6.4 MB`). *(Docker daemon stopped locally — container build/up not executed.)*
-- [ ] **Stage 6 — Finish (update `AGENTS.md`/`SPEC.md`/`README.md`, GitHub Actions CI, beginner first-run guide, final report)**
+- [x] **Stage 6 — Finish:** Updated `AGENTS.md`, `docs/SPEC.md`, and `README.md` for Sarvam AI + multi-user auth. Upgraded `.github/workflows/ci.yml` (license gate, typecheck, unit tests, build, Playwright E2E with temp dir, secret scan). Added beginner guide `docs/FIRST_RUN.md` and `docs/FINAL_REPORT.md`.
 
 ## Recent Milestones (`a407511` → HEAD)
 - [x] **Editor polish & bug fixes (this commit):** Removed duplicate caption-style `<select>` and duplicate `⌘Z` listener (fixed double-undo); added `Reset cuts` button (undoable), preview-only `Safe zones` toggle (`getSafeZoneInsets`), `Mute` (`M`) synced to `<video>` and WebAudio SFX preview, `?` keyboard shortcuts dialog, EOF playhead clamping after cuts, `Shift+click` transcript word jump, `Reframe` track visibility on `FX` lane, capitalized event labels, and click-event-to-seek without input/button bubbling. Verified `MODEL_NAME_MATCHES=0` in rendered DOM, real `59.8s` take captioned in **`4.28s`** (`92` words, `11` acoustic pauses, exact names/acronyms).
@@ -67,7 +67,7 @@
 Total downloaded: **~3.2 GB** (well under `10 GB` cap).
 
 ## How to Resume
-1. Read `docs/GOAL.md` and `docs/PROGRESS.md`.
+1. Read [FINAL_REPORT.md](FINAL_REPORT.md), [STAGE_3_REPORT.md](STAGE_3_REPORT.md), [DEPLOY.md](DEPLOY.md), and [FIRST_RUN.md](FIRST_RUN.md).
 2. `source ~/.nvm/nvm.sh && nvm use 26`
-3. Start server: `pnpm start` (or run `OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS=$PWD/models/ollama ./bin/ollama serve` for local AI).
-4. Once `task-1101` (`qwen3:4b`) completes, run the live Ollama Plan + Edit Director + `"less zooming"` check, write `docs/FINAL_REPORT.md`, commit, and tag `stage-g`.
+3. Start server: `pnpm start` (requires `SARVAM_API_KEY` in `.env`; local server is currently stopped).
+4. Open `/login` to create the owner account, then complete the user-only checklist in `docs/FINAL_REPORT.md` §4 (rotate keys, `"gunde"→"undi"` decision, WER reference text, Docker/HTTPS check, 2-user live test).

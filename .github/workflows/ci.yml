@@ -17,8 +17,24 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - name: Install FFmpeg and Chromium for export and E2E tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg chromium-browser || sudo apt-get install -y --no-install-recommends ffmpeg chromium
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:licenses
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Install Playwright Chrome channel for E2E
+        run: npx playwright install chrome || true
+      - name: Run Playwright E2E against isolated temp data dir
+        env:
+          FIRSTTAKE_DATA_DIR: ${{ runner.temp }}/firsttake-ci-data
+        run: pnpm test:e2e
+      - name: Secret pattern scan
+        run: |
+          if git grep -E 'sk_[A-Za-z0-9_]{8,}|AQ\.[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}'; then
+            echo "Secret pattern detected!"
+            exit 1
+          fi

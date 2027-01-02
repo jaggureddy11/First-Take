@@ -1,6 +1,6 @@
 # Master specification: creator recording and editing studio
 
-> Updated 30 December 2026 to align with `docs/OPEN_SOURCE.md` (which takes precedence on any conflict), `docs/REPOS.md`, `docs/MODEL_LICENSES.md`, and `docs/FFMPEG_AND_CODECS.md`.
+> Updated 2 January 2027 to align with `docs/PRODUCTION.md` (`D-28`–`D-31`): Sarvam AI server-side STT & Edit Director (with user consent, no model names in UI), invite-only accounts, 7-day Trash, resumable chunked uploads, and atomic backups. See `docs/OPEN_SOURCE.md`, `docs/REPOS.md`, `docs/MODEL_LICENSES.md`, and `docs/FFMPEG_AND_CODECS.md` for dependency and license rules.
 
 ## Role
 You are the lead product engineer and designer. You are building a production, open-source (Apache-2.0) web app, not a demo. Challenge anything in this spec that is technically wrong.
@@ -8,7 +8,7 @@ You are the lead product engineer and designer. You are building a production, o
 ## Product
 Codename: **`firsttake`** (defined in one config file, `src/lib/config/app.ts`, so it is easy to rename).
 
-A creator opens a laptop, is coached into a good shot, records, and gets a captioned, edited, platform-ready video they can adjust by editing text — running completely locally via `docker compose up` with **no paid API and no account on any outside service**. Hosted AI models are optional, using the user's own key.
+A creator opens a laptop, signs in to their private account (invite-only for friends), records or imports a video, gets Roman-script or native-script captions with one-time consent for cloud speech processing (**Sarvam AI** server-side, `SARVAM_API_KEY`; optional local `whisper.cpp` fallback), edits by deleting words, applies rules-first or AI edit suggestions, and exports platform-ready H.264/AAC MP4 files matching the preview.
 
 Users: (1) a first-time creator who does not know framing, light, or hooks; (2) a regular creator who wants speed and a consistent brand.
 
@@ -23,7 +23,7 @@ Two paths, Reel/Short and YouTube video, each with its own guidance, length advi
 
 ### 2. Plan
 - Creator types a topic or pastes a script.
-- AI (local Ollama `Apache-2.0` model by default; optional BYOK hosted adapter) returns an outline (hook, points, call to action) and three hook options. Editable. The creator may skip this.
+- AI edit planning uses `SarvamPlanner` (`sarvam-105b-conversations`, server-side only; `docs/STAGE_3_REPORT.md` measured `5/5` valid JSON vs `0/5` on `sarvam-105b`) returning an outline, three hook options, and a call to action. Editable and skippable.
 - **Script notepad (Phase 1, laptop only):** Calm notes panel beside the camera preview, visible before and during recording (never recorded).
   - Two tabs/sections: **Key points** (checkable list, tickable while recording by click or keyboard) and **Script** (free text).
   - Text zoom (`A−` / `A+` buttons and `Ctrl`/`Cmd` `+`/`−` while focused in the panel, never zooming the page): `16–48 px`.
@@ -54,9 +54,8 @@ Two paths, Reel/Short and YouTube video, each with its own guidance, length advi
 
 ### 5. Captions
 - Word-level timestamps behind the `Transcriber` interface:
-  - **CPU / Apple Silicon / Intel Mac default:** `whisper.cpp` (MIT) + `Silero VAD` ONNX (MIT) pre-segmentation.
-  - **GPU server mode:** `faster-whisper` (MIT, `condition_on_previous_text=False` for code-mixed speech) + optional `whisperX` (BSD-2-Clause, **no `pyannote` diarization**) forced alignment.
-  - Optional post-recording denoising toggle: `DeepFilterNet` (dual MIT/Apache-2.0, keeping raw source immutable).
+  - **Primary (deployed & multi-user):** `SarvamTranscriber` (`saaras:v4`, `mode="codemix"` + keyterms + pure-TS Indic→Roman transliteration, silence-aware chunking `<= 28 s`, raw-volume silence guard, non-speech marker stripping, opt-in tracked dictionary).
+  - **Optional offline fallback (no `SARVAM_API_KEY`):** `WhisperCppTranscriber` (`whisper.cpp` MIT).
 - Draft captions target: visible within 10 seconds of stopping a 60-second take on capable hardware; **measure and report both CPU-only and GPU latencies** (consider progressive chunked upload if uplink dominates).
 - Languages: English, Hindi, Kannada, Telugu, Tamil, and code-mixed speech. Let the user pick the language and a custom word list.
 - Indic alignment license rule: allow `MIT`, `BSD`, and `Apache-2.0` model weights (`Apache-2.0`-only applies to the Ollama LLM). Only use permissively licensed, ungated model weights listed in `docs/MODEL_LICENSES.md` (`hi` / `te` / `ta` approved candidates; for `kn`, default to Whisper cross-attention timestamps until a permissively licensed ungated aligner is verified; benchmark `AI4Bharat/IndicConformerASR` separately on GPU).

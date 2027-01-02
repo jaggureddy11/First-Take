@@ -1,7 +1,7 @@
 # Project rules (always active)
 
 ## What we are building
-A desktop-web, fully open-source (Apache-2.0) studio — codename **`firsttake`**, defined in one config file (`src/lib/config/app.ts`) so it is easy to change — where a creator records, captions, edits, and exports Reels and YouTube videos with **no paid API and no account on any outside service**. The user may be a complete beginner.
+A desktop-web, open-source (**Apache-2.0**) studio — codename **`firsttake`**, defined in one config file (`src/lib/config/app.ts`) so it is easy to change — where a creator (or an invited friend on their own account) records or imports, captions, edits, and exports Reels and YouTube videos. Speech-to-text and AI edit planning use **Sarvam AI** strictly server-side (`SARVAM_API_KEY`, with one-time plain-language user consent and zero model names shown in the UI); local `whisper.cpp` remains an optional offline fallback when no key is set. The user may be a complete beginner.
 
 Read these before planning any feature:
 - `docs/SPEC.md` (product & architecture spec)
@@ -22,7 +22,7 @@ Read these before planning any feature:
 - FFmpeg runs strictly as a **separate subprocess**. Do not rely on `libass`.
 - Pin exact versions or commit hashes. Keep copyright headers. Maintain `THIRD_PARTY_NOTICES.md`.
 - Model downloads must be explicit, showing exact byte size, source, and license first.
-- CI must run typecheck, tests, build, and a license check that fails on disallowed packages **and** `gsap` imports/CDN URLs.
+- CI must run typecheck, unit tests, Playwright end-to-end tests, build, and a license check that fails on disallowed packages **and** `gsap` imports/CDN URLs.
 
 ## How you work
 > Aligned with `docs/GOAL.md` (30 Dec 2026): where `docs/GOAL.md` conflicts with this file or `docs/SPEC.md` on process (approvals, phase order, testing), `docs/GOAL.md` wins. Product, license, and safety rules remain in full effect.
@@ -38,7 +38,10 @@ Read these before planning any feature:
 ## Engineering
 - Runtime: **Node 26 LTS** (supported by all Phase 0+ deps; never Node 25). TypeScript `strict` (no `any` without a comment explaining why). Pin TypeScript `5.9.3` only if a dependency breaks on `7.x`, and record why in `docs/DECISIONS.md`.
 - Validate every external input and every AI response with Zod.
-- API keys (for optional user-supplied BYOK hosted models) stay on the server. Never ship them to the client.
+- API keys (`SARVAM_API_KEY`) stay strictly on the server. Never ship, log, print, or commit them.
+- Multi-user safety: invite-only accounts (`scrypt` + hashed `HttpOnly` sessions), strict per-user isolation on every project/media/export/dictionary/job route, monthly caption-minute and storage quotas, 7-day Trash, and atomic `fsyncSync` writes.
+- Tests and scripts must always use a temporary `FIRSTTAKE_DATA_DIR` and never touch `.firsttake-data/`.
+- UI must never show internal model names, and must obtain one-time consent before sending audio/transcript to the cloud speech service.
 - Provider interfaces for transcription (`Transcriber`), edit planning (`Planner`), storage (`Storage`), and rendering (`Renderer`), so each can be swapped.
 - Source recordings are immutable. Every edit is data in the edit decision list (EDL). Anchor speech-related zooms and graphics to source word IDs (`sourceWordIds`) and calculate output times at render, so cuts and reordering never shift them off the words.
 - If any capture track ends unexpectedly (`track.onended`, unplug, permission revoke, or screen-share stop), flush and save the take cleanly — never discard it silently.

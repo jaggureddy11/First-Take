@@ -1,52 +1,76 @@
-# firsttake — Local Open-Source Video Studio (Apache-2.0)
+# firsttake — Open-Source Creator Video Studio (Apache-2.0)
 
-`firsttake` lets a creator open a laptop, plan key points, check camera/light/mic setup, record locally, generate editable captions with `whisper.cpp`, cut video by deleting words, ask a local `Ollama` (`Apache-2.0`) model for an explainable edit list, apply brand overlays/CTAs using shared HTML/CSS compositions, and export H.264/AAC MP4 files via separate-process `FFmpeg`.
+`firsttake` lets creators (and invited friends on private accounts) plan key points, check camera/light/mic setup, record or import videos, generate editable captions, cut video by deleting words, apply explainable rules-first and AI edit suggestions, customize 11 caption styles and 12 graphic templates/CTAs, and export H.264/AAC MP4s that match the live preview.
 
-**No paid API. No account. No cloud uploads by default.**
+- **Speech-to-text & AI edit planning:** powered by **Sarvam AI** server-side (`SARVAM_API_KEY` in `.env`, never exposed to the browser, with a one-time consent prompt and no model names shown in the UI). Local `whisper.cpp` remains available as an optional offline fallback when `SARVAM_API_KEY` is empty.
+- **Multi-user safe:** invite-only accounts, strict per-user isolation across projects, media, exports, trash, and dictionaries, monthly caption-minute and storage limits, 7-day Trash recovery, atomic `fsyncSync` writes, resumable chunked uploads, and a concurrency-limited persisted job queue.
 
-## One-command local start
+Start here if you are new: **[Beginner First-Run Guide (`docs/FIRST_RUN.md`)](docs/FIRST_RUN.md)**.
+
+---
+
+## Local quick start
 
 Requirements:
-- Node **26 LTS** (`nvm use 26`) and `pnpm 10.30.1`
-- `ffmpeg` / `ffprobe` on `PATH` (separate subprocess; see `docs/FFMPEG_AND_CODECS.md`)
-- Google Chrome or Chromium on desktop (laptop viewports `>= 1280×600`)
-- Optional local AI binaries: `bin/whisper-cli` (MIT) + `models/ggml-base.bin` / `models/ggml-large-v3-turbo-q5_0.bin` (MIT), and `bin/ollama` (MIT) + `qwen3:4b` (Apache-2.0)
+- **Node 26 LTS** (`nvm use 26`) and `pnpm 10.30.1`
+- `ffmpeg` and `ffprobe` on `PATH` (separate subprocess; see `docs/FFMPEG_AND_CODECS.md`)
+- Google Chrome or Chromium on desktop (`>= 1280×600`)
+- `SARVAM_API_KEY` in `.env` (copy `.env.example` → `.env`)
 
 ```bash
-pnpm install --ignore-scripts=false && pnpm build && pnpm start
+cp .env.example .env
+# Add your SARVAM_API_KEY (and optional FIRSTTAKE_ADMIN_SETUP_TOKEN) to .env
+pnpm install --frozen-lockfile && pnpm build && pnpm start
 ```
 
-Open `http://127.0.0.1:3000/` in Chrome or Edge. Developer diagnostics live at `/dev`.
+Open `http://127.0.0.1:3000/login` to create the **owner** account. All additional users join strictly via single-use invite links from the **Invites** panel on `/`.
 
-*(Note: `sharp` is intentionally excluded via `.pnpmfile.cjs` because its bundled `libvips` binaries are `LGPL-3.0`.)*
+*(Note: `sharp` is excluded via `.pnpmfile.cjs` because its bundled `libvips` binaries are `LGPL-3.0`.)*
 
-## Docker Compose
+---
+
+## Backups & Restore
 
 ```bash
-docker compose up --build
+pnpm backup -- --out ./backups --keep 14
+pnpm restore -- --archive ./backups/firsttake-backup-YYYYMMDDTHHMMSSZ.tar.gz --data-dir ./restored-data
 ```
 
-Optional profiles:
-- `docker compose --profile db up` — starts PostgreSQL (for optional `pg-boss` scale deployments)
-- `docker compose --profile s3 up` — starts SeaweedFS (Apache-2.0 S3-compatible object storage; MinIO is excluded)
+Both verify SHA-256 checksums, block path traversal, and refuse to overwrite a non-empty directory unless `--force` is passed (which still moves old data aside safely).
 
-> **Honest status note:** Docker daemon was stopped on the Intel Mac build host (`Cannot connect to the Docker daemon at unix:///Users/apple/.docker/run/docker.sock`), so `docker compose up` was **not runtime-tested** on this machine. Please verify in a host with Docker running.
+---
+
+## Docker Compose & Deployment
+
+See **[`docs/DEPLOY.md`](docs/DEPLOY.md)** for full instructions covering:
+- **Path A:** Private HTTPS sharing from your Mac with **Tailscale Serve**
+- **Path B:** **Oracle Cloud Always Free ARM64** (`2 OCPU`, `12 GB RAM`) with Docker Compose + Caddy HTTPS
+
+```bash
+docker compose up -d --build
+```
+
+> **Honest status note:** Docker daemon was stopped on the Intel Mac build host during verification, so `docker compose up` was **not runtime-tested** locally.
+
+---
 
 ## Architecture & Licenses
 
 - Application code: **Apache-2.0** (`LICENSE`).
 - Zero `gsap`, `Remotion`, `MongoDB`, `MinIO`, `@ffmpeg/core`, `@mediabunny/aac-encoder`, `jassub`, or `sharp`.
-- **FFmpeg** runs strictly as a separate subprocess (typically GPL when built with `libx264`; see `docs/FFMPEG_AND_CODECS.md` for redistribution obligations and H.264/AAC codec patent notes).
-- Captions and motion graphics render from the **exact same HTML/CSS/SVG composition generator** (`src/lib/composition/templates.ts`) in both live preview and headless Chrome + FFmpeg export, using bundled `OFL-1.1` `Instrument Sans` and `Noto Sans` Indic fonts (`Devanagari`, `Kannada`, `Telugu`, `Tamil`).
-- GPU benchmarks are marked **`"not measured"`** on the Intel `i7-1068NG7` test host (CPU only).
+- **FFmpeg** runs strictly as a separate subprocess (see `docs/FFMPEG_AND_CODECS.md` for GPL redistribution & H.264/AAC patent notes).
+- Live preview and headless-Chrome + FFmpeg export share the **exact same HTML/CSS/SVG composition generator** (`src/lib/composition/templates.ts`) and bundled `OFL-1.1` fonts (`Instrument Sans`, `Montserrat`, `Poppins`, `Anton`, `Bebas Neue`, `Archivo Black`, `Bangers`, `Noto Sans` Devanagari/Kannada/Telugu/Tamil).
+
+---
 
 ## Verification checks
 
 ```bash
+pnpm check:licenses
 pnpm typecheck
 pnpm test
-pnpm check:licenses
 pnpm build
+pnpm test:e2e
 ```
 
-See `docs/PROGRESS.md`, `docs/DECISIONS.md`, `docs/MODEL_LICENSES.md`, `docs/PHASE_0_REPORT.md`, `docs/PHASE_1A_REPORT.md`, and `THIRD_PARTY_NOTICES.md`.
+See `docs/PRODUCTION.md`, `docs/FINAL_REPORT.md`, `docs/STAGE_3_REPORT.md`, `docs/BUGS.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, and `THIRD_PARTY_NOTICES.md`.

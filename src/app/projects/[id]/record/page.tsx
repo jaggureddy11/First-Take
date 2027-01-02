@@ -54,6 +54,7 @@ export default function ProjectRecordPage() {
   const [project, setProject] = useState<Project | null>(null);
   const [framing, setFraming] = useState<Framing>(DEFAULT_FRAMING);
   const [showSafeZones, setShowSafeZones] = useState(true);
+  const [mirrorPreview, setMirrorPreview] = useState(true);
   const [sourceMode, setSourceMode] = useState<CaptureSourceMode>("camera");
   const [countdownSetting, setCountdownSetting] = useState<0 | 3>(3);
   const [countdownLeft, setCountdownLeft] = useState(0);
@@ -68,6 +69,15 @@ export default function ProjectRecordPage() {
   const [droppedFrames, setDroppedFrames] = useState(0);
   const [markers, setMarkers] = useState<SectionMarker[]>([]);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("firsttake:mirror-preview:v1");
+      if (saved === "0") setMirrorPreview(false);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, []);
 
   const stopStreams = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -441,6 +451,7 @@ export default function ProjectRecordPage() {
                 framing={framing}
                 bakedRotationDeg={0}
                 locked={locked}
+                mirror={sourceMode === "camera" && mirrorPreview}
                 showSafeZones={showSafeZones}
                 muted
                 autoPlay
@@ -548,6 +559,30 @@ export default function ProjectRecordPage() {
                   >
                     Rotate 90° ({framing.rotationDeg}°)
                   </button>
+
+                  {sourceMode === "camera" && (
+                    <button
+                      type="button"
+                      aria-pressed={mirrorPreview}
+                      title="Mirror live preview like a phone selfie camera (saved video stays un-mirrored so text is readable)"
+                      onClick={() => {
+                        const next = !mirrorPreview;
+                        setMirrorPreview(next);
+                        try {
+                          window.localStorage.setItem("firsttake:mirror-preview:v1", next ? "1" : "0");
+                        } catch {
+                          // Ignore storage errors.
+                        }
+                      }}
+                      className={`rounded border border-[var(--stage-line)] px-2 py-1 text-xs ${
+                        mirrorPreview
+                          ? "bg-[var(--stage-fg)]/15 text-[var(--stage-fg)] border-[var(--stage-fg)]/50"
+                          : "bg-[var(--stage-bg)] text-[var(--stage-muted)]"
+                      }`}
+                    >
+                      Mirror preview
+                    </button>
+                  )}
 
                   <button
                     type="button"

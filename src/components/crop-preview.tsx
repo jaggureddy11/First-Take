@@ -33,6 +33,8 @@ export interface CropPreviewProps {
   bakedRotationDeg?: RotationDeg;
   /** Lock dragging and arrow nudging during an active recording. */
   locked?: boolean;
+  /** Mirror live preview horizontally (like a phone selfie camera). Never affects the recorded file. */
+  mirror?: boolean;
   /** Optional platform UI safe-zone overlay (preview-only, never recorded). */
   showSafeZones?: boolean;
   /** Optional video URL for playback mode (omit for live srcObject preview). */
@@ -68,6 +70,7 @@ export function CropPreview({
   framing,
   bakedRotationDeg = 0,
   locked = false,
+  mirror = false,
   showSafeZones = false,
   src,
   muted = false,
@@ -113,6 +116,7 @@ export function CropPreview({
   const hasDims = sourceWidth > 0 && sourceHeight > 0;
   const safeSourceW = hasDims ? sourceWidth : 1280;
   const safeSourceH = hasDims ? sourceHeight : 720;
+  const previewOffsetX = mirror ? 1 - framing.cropOffsetX : framing.cropOffsetX;
 
   const crop = useMemo(
     () =>
@@ -121,13 +125,13 @@ export function CropPreview({
         safeSourceH,
         extraRotationDeg,
         framing.aspectRatio,
-        framing.cropOffsetX,
+        previewOffsetX,
         framing.cropOffsetY,
       ),
     [
       extraRotationDeg,
       framing.aspectRatio,
-      framing.cropOffsetX,
+      previewOffsetX,
       framing.cropOffsetY,
       safeSourceH,
       safeSourceW,
@@ -177,7 +181,8 @@ export function CropPreview({
     const dy = e.clientY - drag.startY;
     const patch: Partial<Framing> = {};
     if (crop.maxPanX > 0) {
-      patch.cropOffsetX = nudgeCropOffset(drag.startOffsetX, -(dx / scale) / crop.maxPanX);
+      const deltaX = -(dx / scale) / crop.maxPanX;
+      patch.cropOffsetX = nudgeCropOffset(drag.startOffsetX, mirror ? -deltaX : deltaX);
     }
     if (crop.maxPanY > 0) {
       patch.cropOffsetY = nudgeCropOffset(drag.startOffsetY, -(dy / scale) / crop.maxPanY);
@@ -201,10 +206,10 @@ export function CropPreview({
     const step = e.shiftKey ? 0.1 : 0.02;
     if (e.key === "ArrowLeft" && canPanX) {
       e.preventDefault();
-      onFramingChange({ cropOffsetX: nudgeCropOffset(framing.cropOffsetX, -step) });
+      onFramingChange({ cropOffsetX: nudgeCropOffset(framing.cropOffsetX, mirror ? step : -step) });
     } else if (e.key === "ArrowRight" && canPanX) {
       e.preventDefault();
-      onFramingChange({ cropOffsetX: nudgeCropOffset(framing.cropOffsetX, step) });
+      onFramingChange({ cropOffsetX: nudgeCropOffset(framing.cropOffsetX, mirror ? -step : step) });
     } else if (e.key === "ArrowUp" && canPanY) {
       e.preventDefault();
       onFramingChange({ cropOffsetY: nudgeCropOffset(framing.cropOffsetY, -step) });
@@ -278,7 +283,7 @@ export function CropPreview({
                   height: `${safeSourceH * scale}px`,
                   maxWidth: "none",
                   maxHeight: "none",
-                  transform: `translate(-50%, -50%) translate(${tx}px, ${ty}px) rotate(${extraRotationDeg}deg)`,
+                  transform: `translate(-50%, -50%) translate(${tx}px, ${ty}px)${mirror ? " scaleX(-1)" : ""} rotate(${extraRotationDeg}deg)`,
                   transformOrigin: "center center",
                 }
               : {
@@ -286,6 +291,7 @@ export function CropPreview({
                   height: "100%",
                   objectFit: "cover",
                   objectPosition: crop.cssObjectPosition,
+                  ...(mirror ? { transform: "scaleX(-1)" } : {}),
                 }
           }
           className="pointer-events-none"

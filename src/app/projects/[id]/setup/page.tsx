@@ -382,7 +382,14 @@ export default function SetupPage() {
               {testUrl ? (
                 <video src={testUrl} controls playsInline className="h-full w-full object-contain" />
               ) : (
-                <video ref={videoRef} muted playsInline autoPlay className="h-full w-full object-contain" />
+                <video
+                  ref={videoRef}
+                  muted
+                  playsInline
+                  autoPlay
+                  style={{ transform: "scaleX(-1)" }}
+                  className="h-full w-full object-contain"
+                />
               )}
               <canvas ref={canvasRef} className="hidden" />
               {!testUrl && !permissionDenied && !error && (

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 function parseArgs(argv) {
@@ -55,10 +56,22 @@ export function runBackup({ dataDir, outDir, keep = 14 }) {
   const tmpArchivePath = `${archivePath}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   const checksumPath = `${archivePath}.sha256`;
 
+  // Flush WAL into the main SQLite file before archiving so backups stay consistent.
+  const sqlitePath = path.join(resolvedData, "firsttake.sqlite");
+  if (fs.existsSync(sqlitePath)) {
+    try {
+      const db = new DatabaseSync(sqlitePath, { timeout: 5000 });
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+      db.close();
+    } catch {
+      // Best-effort checkpoint; WAL files are still included inside the tar archive.
+    }
+  }
+
   try {
     execFileSync(
       "tar",
-      ["--exclude=*.tmp", "-czf", tmpArchivePath, "-C", resolvedData, "."],
+      ["--exclude=*.tmp", "--exclude=*.sqlite-shm", "-czf", tmpArchivePath, "-C", resolvedData, "."],
       { stdio: "pipe" },
     );
     fs.renameSync(tmpArchivePath, archivePath);

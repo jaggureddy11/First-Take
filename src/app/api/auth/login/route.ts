@@ -45,15 +45,27 @@ export async function POST(req: Request) {
     );
   }
 
-  const user = await authenticateUserAsync(email, parsed.data.password);
-  if (!user) {
+  const result = await authenticateUserAsync(email, parsed.data.password);
+  if (!result.user) {
     recordMultiFailedLogin(ip, email);
+    if (result.statusReason === "pending") {
+      return NextResponse.json(
+        { error: "Your account is waiting for owner approval." },
+        { status: 403 },
+      );
+    }
+    if (result.statusReason === "disabled") {
+      return NextResponse.json(
+        { error: "This account has been disabled. Contact the studio owner." },
+        { status: 403 },
+      );
+    }
     return NextResponse.json({ error: "Incorrect email or password." }, { status: 401 });
   }
 
   clearMultiFailedLogins(ip, email);
-  const session = createSession(user.id);
-  const res = NextResponse.json({ user, usage: getUserQuotaUsage(user) });
+  const session = createSession(result.user.id);
+  const res = NextResponse.json({ user: result.user, usage: getUserQuotaUsage(result.user) });
   res.headers.set("Set-Cookie", buildSessionCookieHeader(req, session.rawToken));
   return res;
 }

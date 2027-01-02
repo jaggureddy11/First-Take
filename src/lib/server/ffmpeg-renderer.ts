@@ -20,24 +20,59 @@ import { minimalChildEnv } from "@/lib/server/child-env";
 import { resolveSafeAssetPath } from "@/lib/server/project-store";
 import { findChromeExecutable } from "@/lib/server/tools";
 
+const FFMPEG_TIMEOUT_MS = Math.max(30_000, Number(process.env.FIRSTTAKE_FFMPEG_TIMEOUT_MS || 180_000));
+const FFPROBE_TIMEOUT_MS = 30_000;
+const CHROME_TIMEOUT_MS = Math.max(30_000, Number(process.env.FIRSTTAKE_CHROME_TIMEOUT_MS || 180_000));
+const MAX_OVERLAY_SCREENSHOTS = Math.max(100, Number(process.env.FIRSTTAKE_MAX_OVERLAY_FRAMES || 1200));
+
+function killChildSafely(child: ReturnType<typeof spawn>): void {
+  try {
+    child.kill("SIGTERM");
+  } catch {
+    return;
+  }
+  const forceTimer = setTimeout(() => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // Already exited.
+    }
+  }, 3000);
+  forceTimer.unref?.();
+}
+
 function runProc(
   cmd: string,
   args: string[],
   signal?: AbortSignal,
   onStderr?: (text: string) => void,
+  timeoutMs = cmd === "ffprobe" ? FFPROBE_TIMEOUT_MS : FFMPEG_TIMEOUT_MS,
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { env: minimalChildEnv() });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const finishErr = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(err);
+    };
+    const timer = setTimeout(() => {
+      killChildSafely(child);
+      finishErr(new Error(`${path.basename(cmd)} timed out after ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+    timer.unref?.();
     const onAbort = () => {
-      child.kill("SIGTERM");
-      reject(new Error("Export cancelled"));
+      killChildSafely(child);
+      finishErr(new Error("Export cancelled"));
     };
     if (signal) {
       if (signal.aborted) {
-        child.kill("SIGTERM");
-        reject(new Error("Export cancelled"));
+        killChildSafely(child);
+        finishErr(new Error("Export cancelled"));
         return;
       }
       signal.addEventListener("abort", onAbort, { once: true });
@@ -51,10 +86,12 @@ function runProc(
       onStderr?.(s);
     });
     child.on("error", (err) => {
-      signal?.removeEventListener("abort", onAbort);
-      reject(err);
+      finishErr(err);
     });
     child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
       if (code === 0) resolve({ stdout, stderr });
       else reject(new Error(`${path.basename(cmd)} failed (${code}): ${stderr.slice(-600)}`));
@@ -214,6 +251,7 @@ img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
       "--host-resolver-rules=MAP * ~NOTFOUND",
       "--no-first-run",
       "--no-default-browser-check",
+      "--disable-dev-shm-usage",
       "--disable-gpu-sandbox",
       "--hide-scrollbars",
       `--window-size=${params.width},${params.height}`,
@@ -288,7 +326,7 @@ img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
     } catch {
       // Ignore close error.
     }
-    chrome.kill("SIGTERM");
+    killChildSafely(chrome);
   }
 }
 
@@ -310,13 +348,25 @@ async function renderOverlayConcatScript(params: {
   if (!chromePath) return null;
 
   const { tmpDir, width, height, totalDurationSec, breakpoints, renderHtml, signal, onProgress } = params;
-  const intervals: Array<{ start: number; end: number; mid: number }> = [];
+  let intervals: Array<{ start: number; end: number; mid: number }> = [];
   for (let i = 0; i < breakpoints.length - 1; i++) {
     const s = breakpoints[i]!;
     const e = breakpoints[i + 1]!;
     if (e - s >= 0.04) {
       intervals.push({ start: s, end: e, mid: s + (e - s) / 2 });
     }
+  }
+  if (intervals.length > MAX_OVERLAY_SCREENSHOTS) {
+    // Coarsen adjacent intervals deterministically so export cannot exhaust disk or hang.
+    const stride = Math.ceil(intervals.length / MAX_OVERLAY_SCREENSHOTS);
+    const merged: Array<{ start: number; end: number; mid: number }> = [];
+    for (let i = 0; i < intervals.length; i += stride) {
+      const group = intervals.slice(i, i + stride);
+      const start = group[0]!.start;
+      const end = group[group.length - 1]!.end;
+      merged.push({ start, end, mid: start + (end - start) / 2 });
+    }
+    intervals = merged;
   }
   if (intervals.length === 0) return null;
 
@@ -334,6 +384,7 @@ async function renderOverlayConcatScript(params: {
       "--host-resolver-rules=MAP * ~NOTFOUND",
       "--no-first-run",
       "--no-default-browser-check",
+      "--disable-dev-shm-usage",
       "--disable-gpu-sandbox",
       "--hide-scrollbars",
       `--window-size=${width},${height}`,
@@ -342,8 +393,9 @@ async function renderOverlayConcatScript(params: {
     { stdio: "ignore", env: minimalChildEnv() },
   );
 
+  const deadlineMs = Date.now() + CHROME_TIMEOUT_MS;
   const onAbort = () => {
-    chrome.kill("SIGTERM");
+    killChildSafely(chrome);
   };
   signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -414,6 +466,9 @@ async function renderOverlayConcatScript(params: {
 
     for (let i = 0; i < intervals.length; i++) {
       if (signal?.aborted) throw new Error("Export cancelled");
+      if (Date.now() > deadlineMs) {
+        throw new Error(`Overlay rendering timed out after ${Math.round(CHROME_TIMEOUT_MS / 1000)}s.`);
+      }
       const iv = intervals[i]!;
       const html = renderHtml(iv.mid);
       const htmlPath = path.join(ovDir, `ov-${String(i).padStart(4, "0")}.html`);
@@ -456,7 +511,7 @@ async function renderOverlayConcatScript(params: {
     } catch {
       // Ignore close errors
     }
-    chrome.kill("SIGTERM");
+    killChildSafely(chrome);
   }
 }
 

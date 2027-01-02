@@ -261,6 +261,10 @@ export async function POST(req: Request) {
 
     const probe = await inspectImportedFile(uploadTmpPath).catch(() => null);
     if (!probe || probe.durationMs < 100) throw new Error("INVALID_VIDEO");
+    const maxSec = auth.user.maxVideoSeconds ?? (auth.user.role === "owner" ? 600 : 180);
+    if (auth.user.role !== "owner" && probe.durationMs / 1000 > maxSec + 1) {
+      throw new Error(`VIDEO_TOO_LONG:${Math.round(maxSec / 60)}`);
+    }
 
     const isCompatibleMp4 =
       (ext === ".mp4" || ext === ".m4v") &&
@@ -331,6 +335,13 @@ export async function POST(req: Request) {
     }
     if (msg === "INVALID_VIDEO") {
       return NextResponse.json({ error: "That file does not contain a playable video track." }, { status: 400 });
+    }
+    if (msg.startsWith("VIDEO_TOO_LONG:")) {
+      const mins = msg.split(":")[1] || "3";
+      return NextResponse.json(
+        { error: `Free accounts support videos up to ${mins} minutes long. Trim your clip and try importing again.` },
+        { status: 400 },
+      );
     }
     if (msg === "Invalid upload ID" || msg === "Path traversal blocked") {
       return NextResponse.json({ error: "Invalid upload ID" }, { status: 400 });

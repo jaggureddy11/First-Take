@@ -6,6 +6,7 @@ import { EdlIntensitySchema } from "@/lib/schemas/edl";
 import { formatFriendlyServiceError, requireProjectAccess, tryConsumeAiRequestQuota } from "@/lib/server/auth";
 import { SarvamPlanner } from "@/lib/server/sarvam-planner";
 import { readEdl, readTranscript, saveEdl } from "@/lib/server/project-store";
+import { getAppSettings } from "@/lib/server/settings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -167,12 +168,17 @@ export async function POST(req: Request, ctx: Ctx) {
       });
     }
 
-    // 3. Sarvam AI LLM mode (metered per user; safe rules fallback when mode === "auto")
-    if (!tryConsumeAiRequestQuota(access.user)) {
+    // 3. Sarvam AI LLM mode (metered per user; safe rules fallback when paused or limit reached)
+    if (getAppSettings().sarvamPaused || !tryConsumeAiRequestQuota(access.user)) {
+      const paused = getAppSettings().sarvamPaused;
       if (parsed.data.mode === "llm") {
         return NextResponse.json(
-          { error: "Monthly AI suggestion limit reached. Instant rules still work." },
-          { status: 429 },
+          {
+            error: paused
+              ? "Cloud suggestions are temporarily paused by the studio owner. Instant rules still work."
+              : "Monthly AI suggestion limit reached. Instant rules still work.",
+          },
+          { status: paused ? 503 : 429 },
         );
       }
       const ruleEvents = buildRulesBasedEdlEvents({
@@ -182,7 +188,9 @@ export async function POST(req: Request, ctx: Ctx) {
         intensity: parsed.data.intensity,
       });
       const manualEvents = currentEdl.events.filter((ev) => ev.source === "manual");
-      const summary = `Monthly smart-edit limit reached — applied ${ruleEvents.length} instant rule-based edits instead.`;
+      const summary = paused
+        ? `Cloud suggestions paused — applied ${ruleEvents.length} instant rule-based edits instead.`
+        : `Monthly smart-edit limit reached — applied ${ruleEvents.length} instant rule-based edits instead.`;
       const nextChat = [
         ...currentEdl.chatHistory,
         { id: `msg-a-${Date.now()}`, role: "assistant" as const, text: summary, createdAtIso: new Date().toISOString() },

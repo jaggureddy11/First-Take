@@ -96,6 +96,7 @@ export const ProjectSchema = z.object({
   sourceMedia: SourceMediaSchema.nullable().default(null),
   hasTranscript: z.boolean().default(false),
   hasEdl: z.boolean().default(false),
+  mediaPurgedAtIso: z.string().nullable().optional(),
   brand: BrandKitSchema.default(DEFAULT_BRAND_KIT),
   exports: z.array(ExportRecordSchema).default([]),
   createdAtIso: z.string().datetime(),

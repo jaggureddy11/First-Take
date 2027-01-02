@@ -7,7 +7,7 @@ import {
   requireProjectAccess,
 } from "@/lib/server/auth";
 import { buildExportRunner, type ExportRetrySpec } from "@/lib/server/job-runners";
-import { enqueueJob } from "@/lib/server/jobs";
+import { countUserActiveJobs, enqueueJob, MAX_ACTIVE_JOBS_PER_USER } from "@/lib/server/jobs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +33,21 @@ export async function POST(req: Request, ctx: Ctx) {
   try {
     if (!project.sourceMedia) {
       return NextResponse.json({ error: "No recording attached to export." }, { status: 400 });
+    }
+    if (project.mediaPurgedAtIso) {
+      return NextResponse.json(
+        { error: "This video's media expired after the retention window. Record or import a new clip to export." },
+        { status: 410 },
+      );
+    }
+    if (
+      user.role !== "owner" &&
+      countUserActiveJobs(user.id, "export") >= MAX_ACTIVE_JOBS_PER_USER.export
+    ) {
+      return NextResponse.json(
+        { error: "You already have exports queued. Wait for one to finish before adding another." },
+        { status: 429 },
+      );
     }
     const usage = getUserQuotaUsage(user);
     if (usage.storageBytesUsed >= usage.storageLimitBytes) {
@@ -66,7 +81,10 @@ export async function POST(req: Request, ctx: Ctx) {
       spec,
     );
 
-    return NextResponse.json({ jobId: job.id, status: job.status }, { status: 202 });
+    return NextResponse.json(
+      { jobId: job.id, status: job.status, queuePosition: job.queuePosition ?? 0 },
+      { status: 202 },
+    );
   } catch (err) {
     const friendly = formatFriendlyServiceError(err);
     return NextResponse.json({ error: friendly.message }, { status: friendly.status });

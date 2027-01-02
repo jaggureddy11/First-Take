@@ -1,10 +1,9 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { z } from "zod";
-import { getDataRoot, writeJsonAtomic } from "@/lib/server/project-store";
+import { getUserKv, setUserKv } from "@/lib/server/db";
 
 const MAX_SAMPLES = 500;
+const KV_NS = "accuracy";
 
 export const CorrectionSampleSchema = z.object({
   id: z.string().min(1),
@@ -21,30 +20,15 @@ const AccuracyStoreSchema = z.object({
 });
 export type AccuracyStore = z.infer<typeof AccuracyStoreSchema>;
 
-function getAccuracyPath(userId: string): string {
-  const safe = userId.replace(/[^a-zA-Z0-9_-]/g, "_");
-  return path.join(getDataRoot(), "accuracy", `${safe}.json`);
-}
-
 export function readUserAccuracy(userId: string): AccuracyStore {
-  const p = getAccuracyPath(userId);
-  if (!fs.existsSync(p)) return { consent: false, samples: [] };
-  try {
-    const parsed = AccuracyStoreSchema.safeParse(JSON.parse(fs.readFileSync(p, "utf8")));
-    return parsed.success ? parsed.data : { consent: false, samples: [] };
-  } catch {
-    return { consent: false, samples: [] };
-  }
+  const raw = getUserKv<unknown>(userId, KV_NS);
+  if (!raw) return { consent: false, samples: [] };
+  const parsed = AccuracyStoreSchema.safeParse(raw);
+  return parsed.success ? parsed.data : { consent: false, samples: [] };
 }
 
 function saveUserAccuracy(userId: string, store: AccuracyStore): void {
-  const p = getAccuracyPath(userId);
-  writeJsonAtomic(p, store);
-  try {
-    fs.chmodSync(p, 0o600);
-  } catch {
-    // Non-fatal on filesystems without POSIX chmod.
-  }
+  setUserKv(userId, KV_NS, store);
 }
 
 export function setAccuracyConsent(userId: string, consent: boolean): AccuracyStore {
@@ -140,7 +124,6 @@ export function computeAccuracySummary(
 } {
   const langMap = new Map<string, { corrections: number; correctedWords: number; wordEdits: number }>();
   const pairCounts = new Map<string, { from: string; to: string; count: number }>();
-
   const existingLower = new Set(Object.keys(existingDict).map((k) => k.toLowerCase()));
 
   for (const s of samples) {

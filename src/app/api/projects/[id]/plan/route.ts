@@ -3,6 +3,7 @@ import { z } from "zod";
 import { formatFriendlyServiceError, requireProjectAccess, tryConsumeAiRequestQuota } from "@/lib/server/auth";
 import { SarvamPlanner } from "@/lib/server/sarvam-planner";
 import { saveProject } from "@/lib/server/project-store";
+import { getAppSettings } from "@/lib/server/settings";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,6 +32,12 @@ export async function POST(req: Request, ctx: Ctx) {
       return NextResponse.json({ error: "Enter a short topic (at least 3 characters)." }, { status: 400 });
     }
 
+    if (getAppSettings().sarvamPaused) {
+      return NextResponse.json(
+        { error: "Cloud script suggestions are temporarily paused by the studio owner. You can type your script directly." },
+        { status: 503 },
+      );
+    }
     if (!tryConsumeAiRequestQuota(access.user)) {
       return NextResponse.json(
         { error: "Monthly AI suggestion limit reached. Ask the owner to raise your limit." },

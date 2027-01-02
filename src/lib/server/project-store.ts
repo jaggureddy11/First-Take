@@ -17,6 +17,7 @@ import {
 import { TranscriptSchema, type Transcript } from "@/lib/schemas/transcript";
 import type { AspectRatio } from "@/lib/framing";
 import { minimalChildEnv } from "@/lib/server/child-env";
+import { getDb } from "@/lib/server/db";
 
 const execFileAsync = promisify(execFile);
 
@@ -194,6 +195,57 @@ export function createProjectId(): string {
   return `proj-${stamp}-${rand}`;
 }
 
+function syncProjectIndexRow(
+  project: Project,
+  trashedMeta?: { deletedAtIso: string; expiresAtIso: string; bytes: number } | null,
+): void {
+  try {
+    const db = getDb();
+    let bytes = 0;
+    try {
+      const pDir = getProjectDir(project.id);
+      if (fs.existsSync(pDir)) bytes = getDirSizeBytes(pDir);
+    } catch {
+      bytes = 0;
+    }
+    db.prepare(
+      `INSERT INTO projects (
+        id, owner_id, title, format, status, source_duration_ms,
+        media_purged_at_iso, trashed_at_iso, trash_expires_at_iso, trash_bytes,
+        bytes, created_at_iso, updated_at_iso
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        owner_id = excluded.owner_id,
+        title = excluded.title,
+        format = excluded.format,
+        status = excluded.status,
+        source_duration_ms = excluded.source_duration_ms,
+        media_purged_at_iso = excluded.media_purged_at_iso,
+        trashed_at_iso = excluded.trashed_at_iso,
+        trash_expires_at_iso = excluded.trash_expires_at_iso,
+        trash_bytes = excluded.trash_bytes,
+        bytes = excluded.bytes,
+        updated_at_iso = excluded.updated_at_iso`,
+    ).run(
+      project.id,
+      project.ownerId ?? null,
+      project.title,
+      project.format,
+      project.status,
+      project.sourceMedia?.durationMs ?? 0,
+      project.mediaPurgedAtIso ?? null,
+      trashedMeta?.deletedAtIso ?? null,
+      trashedMeta?.expiresAtIso ?? null,
+      trashedMeta?.bytes ?? 0,
+      trashedMeta ? trashedMeta.bytes : bytes,
+      project.createdAtIso,
+      project.updatedAtIso,
+    );
+  } catch {
+    // Non-fatal index sync warning; project.json remains authoritative on disk.
+  }
+}
+
 export function createProject(input: {
   title?: string;
   format: ProjectFormat;
@@ -252,6 +304,7 @@ export function createProject(input: {
   }
   const finalProject = ProjectSchema.parse({ ...project, brand: syncedBrand });
   writeJsonAtomic(path.join(dir, "project.json"), finalProject);
+  syncProjectIndexRow(finalProject, null);
   return finalProject;
 }
 
@@ -287,6 +340,7 @@ export function saveProject(project: Project): Project {
     updatedAtIso: new Date().toISOString(),
   });
   writeJsonAtomic(path.join(getProjectDir(updated.id), "project.json"), updated);
+  syncProjectIndexRow(updated, null);
   return updated;
 }
 
@@ -331,6 +385,9 @@ export function moveProjectToTrash(id: string, ownerId?: string): TrashMeta | nu
   moveDirSafe(src, dest);
   writeJsonAtomic(path.join(dest, ".trash-meta.json"), meta);
   fsyncDirBestEffort(getProjectsDir());
+  if (project) {
+    syncProjectIndexRow(project, meta);
+  }
   return meta;
 }
 
@@ -347,6 +404,11 @@ export function discardIncompleteProject(id: string): boolean {
   const dir = getProjectDir(id);
   if (!fs.existsSync(dir)) return false;
   fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    getDb().prepare("DELETE FROM projects WHERE id = ?").run(id);
+  } catch {
+    // Ignore index cleanup error.
+  }
   return true;
 }
 
@@ -435,13 +497,20 @@ export function restoreProjectFromTrash(id: string): Project | null {
   moveDirSafe(src, dest);
   fs.rmSync(path.join(dest, ".trash-meta.json"), { force: true });
   fsyncDirBestEffort(getProjectsDir());
-  return readProject(id);
+  const restored = readProject(id);
+  if (restored) syncProjectIndexRow(restored, null);
+  return restored;
 }
 
 export function permanentlyDeleteFromTrash(id: string): boolean {
   const dir = getTrashProjectDir(id);
   if (!fs.existsSync(dir)) return false;
   fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    getDb().prepare("DELETE FROM projects WHERE id = ?").run(id);
+  } catch {
+    // Ignore index cleanup error.
+  }
   return true;
 }
 

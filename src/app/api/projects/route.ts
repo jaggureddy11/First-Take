@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { CreateProjectInputSchema } from "@/lib/schemas/project";
 import { getUserBrand, isOwnerOfProject, requireUser } from "@/lib/server/auth";
 import { createProject, listProjects } from "@/lib/server/project-store";
+import { getMediaRetentionInfo, purgeExpiredMedia } from "@/lib/server/retention";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,7 +10,13 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const auth = requireUser(req);
   if ("response" in auth) return auth.response;
-  const mine = listProjects().filter((p) => isOwnerOfProject(auth.user, p));
+  purgeExpiredMedia();
+  const mine = listProjects()
+    .filter((p) => isOwnerOfProject(auth.user, p))
+    .map((p) => ({
+      ...p,
+      retention: getMediaRetentionInfo(p, auth.user.role),
+    }));
   return NextResponse.json({ projects: mine });
 }
 

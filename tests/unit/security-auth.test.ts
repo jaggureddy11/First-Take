@@ -74,7 +74,7 @@ describe("Stage 4 + LAUNCH §2 security hardening", () => {
     expect(h.startsWith("scrypt$")).toBe(true);
     expect(verifyPassword("super-secret-pass", h)).toBe(true);
     expect(verifyPassword("wrong-pass", h)).toBe(false);
-    expect(await authenticateUserAsync("missing@example.com", "wrong-pass")).toBeNull();
+    expect((await authenticateUserAsync("missing@example.com", "wrong-pass")).user).toBeNull();
   });
 
   it("blocks remote owner takeover (C1) and allows direct loopback or one-time code", () => {

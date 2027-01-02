@@ -18,6 +18,8 @@ export interface JobState {
   startedAtMs: number;
   finishedAtMs: number | null;
   result: unknown;
+  retryCount?: number;
+  retrySpec?: unknown;
 }
 
 interface InternalJob {
@@ -34,6 +36,8 @@ export interface JobHandle {
   fail: (err: unknown) => void;
 }
 
+type RecoveryFactory = (state: JobState) => ((handle: JobHandle) => Promise<void>) | null;
+
 const MAX_CONCURRENCY: Record<JobKind, number> = {
   export: Math.max(1, Number(process.env.FIRSTTAKE_MAX_EXPORTS || 1)),
   transcribe: Math.max(1, Number(process.env.FIRSTTAKE_MAX_TRANSCRIBES || 2)),
@@ -46,7 +50,37 @@ function getJobsFilePath(): string {
 const globalStore = globalThis as typeof globalThis & {
   __firsttakeJobs?: Map<string, InternalJob>;
   __firsttakeJobsLoadedFrom?: string;
+  __firsttakeRecoveryFactories?: Partial<Record<JobKind, RecoveryFactory>>;
 };
+
+export function registerJobRecoveryHandler(kind: JobKind, factory: RecoveryFactory): void {
+  if (!globalStore.__firsttakeRecoveryFactories) {
+    globalStore.__firsttakeRecoveryFactories = {};
+  }
+  globalStore.__firsttakeRecoveryFactories[kind] = factory;
+  // If jobs were loaded before handlers registered, attempt one-time recovery now.
+  if (globalStore.__firsttakeJobs) {
+    let changed = false;
+    for (const job of globalStore.__firsttakeJobs.values()) {
+      if (
+        job.state.kind === kind &&
+        job.state.status === "queued" &&
+        !job.runner &&
+        job.state.retrySpec
+      ) {
+        const runner = factory(job.state);
+        if (runner) {
+          job.runner = runner;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      persistJobs(globalStore.__firsttakeJobs);
+      drainQueue(kind);
+    }
+  }
+}
 
 function persistJobs(map: Map<string, InternalJob>): void {
   try {
@@ -69,18 +103,40 @@ function getJobsMap(): Map<string, InternalJob> {
       try {
         const list = JSON.parse(fs.readFileSync(p, "utf8")) as JobState[];
         let recovered = false;
+        const kindsToDrain = new Set<JobKind>();
         for (const item of Array.isArray(list) ? list : []) {
+          let runner: ((handle: JobHandle) => Promise<void>) | undefined;
           if (item.status === "queued" || item.status === "running") {
-            // Honest restart recovery: never let crashed jobs hang forever in "running".
-            item.status = "error";
-            item.stage = "Interrupted by restart";
-            item.error = "Server restarted while this task was running. Click Retry.";
-            item.finishedAtMs = Date.now();
-            recovered = true;
+            const retries = item.retryCount ?? 0;
+            const factory = globalStore.__firsttakeRecoveryFactories?.[item.kind];
+            if (retries < 1 && item.retrySpec) {
+              const maybeRunner = factory ? factory(item) : null;
+              item.retryCount = retries + 1;
+              item.status = "queued";
+              item.stage = "Retrying after restart (1/1)…";
+              item.error = null;
+              runner = maybeRunner ?? undefined;
+              recovered = true;
+              if (runner) kindsToDrain.add(item.kind);
+            } else {
+              // Honest terminal state when retry budget is exhausted or no retry payload exists.
+              item.status = "error";
+              item.stage = "Interrupted by restart";
+              item.error =
+                retries >= 1
+                  ? "Server restarted again while retrying this task. Click Retry."
+                  : "Server restarted while this task was running. Click Retry.";
+              item.finishedAtMs = Date.now();
+              recovered = true;
+            }
           }
-          map.set(item.id, { state: item, controller: new AbortController() });
+          map.set(item.id, { state: item, controller: new AbortController(), runner });
         }
         if (recovered) persistJobs(map);
+        globalStore.__firsttakeJobs = map;
+        globalStore.__firsttakeJobsLoadedFrom = dataRoot;
+        for (const k of kindsToDrain) drainQueue(k);
+        return map;
       } catch {
         // Ignore corrupt jobs history file without blocking startup.
       }
@@ -165,6 +221,7 @@ export function enqueueJob(
   initialStage: string,
   runner: (handle: JobHandle) => Promise<void>,
   ownerId: string | null = null,
+  retrySpec?: unknown,
 ): JobState {
   const map = getJobsMap();
   const id = `job-${crypto.randomBytes(5).toString("hex")}`;
@@ -183,6 +240,8 @@ export function enqueueJob(
       startedAtMs: Date.now(),
       finishedAtMs: null,
       result: null,
+      retryCount: 0,
+      ...(retrySpec !== undefined ? { retrySpec } : {}),
     },
   };
   map.set(id, job);
@@ -191,7 +250,6 @@ export function enqueueJob(
   return { ...job.state };
 }
 
-/** Back-compat helper used by older callers if any remain. */
 export function createJob(
   projectId: string,
   kind: JobKind,
@@ -214,6 +272,7 @@ export function createJob(
       startedAtMs: Date.now(),
       finishedAtMs: null,
       result: null,
+      retryCount: 0,
     },
   };
   map.set(id, job);
@@ -240,7 +299,12 @@ export function cancelJob(id: string): boolean {
   return true;
 }
 
-export function listQueueCounts(): { exportsRunning: number; exportsQueued: number; transcribesRunning: number; transcribesQueued: number } {
+export function listQueueCounts(): {
+  exportsRunning: number;
+  exportsQueued: number;
+  transcribesRunning: number;
+  transcribesQueued: number;
+} {
   const map = getJobsMap();
   let exportsRunning = 0;
   let exportsQueued = 0;

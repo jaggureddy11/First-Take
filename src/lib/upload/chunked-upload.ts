@@ -99,3 +99,105 @@ export async function uploadRecordingChunked(opts: ChunkedUploadOptions): Promis
     }
   }
 }
+
+export interface ImportChunkedResult {
+  project: { id: string };
+}
+
+/**
+ * Resumable 4 MB chunked video import upload so large files pass cleanly through
+ * Cloudflare Quick Tunnels (100 MB per-request cap) and resume on transient disconnects.
+ */
+export async function uploadImportChunked(opts: {
+  file: File;
+  chunkBytes?: number;
+  onProgress?: (percent: number, message: string) => void;
+}): Promise<ImportChunkedResult> {
+  const chunkSize = opts.chunkBytes ?? DEFAULT_CHUNK_BYTES;
+  const totalBytes = opts.file.size;
+  if (totalBytes === 0) throw new Error("Selected file is empty.");
+  const totalChunks = Math.max(1, Math.ceil(totalBytes / chunkSize));
+  const url = "/api/projects/import/upload";
+
+  // Deterministic upload ID per file metadata lets users re-pick the same file to resume.
+  const uploadKey = `imp-${opts.file.size}-${opts.file.lastModified}-${opts.file.name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 24)}`.slice(0, 72);
+
+  const received = new Set<number>();
+  try {
+    const checkRes = await fetch(`${url}?uploadId=${encodeURIComponent(uploadKey)}`, {
+      cache: "no-store",
+    });
+    if (checkRes.ok) {
+      const data = (await checkRes.json()) as { receivedChunks?: number[] };
+      for (const idx of data.receivedChunks ?? []) received.add(idx);
+    }
+  } catch {
+    // Proceed cleanly if resume check fails.
+  }
+
+  let finalProject: { id: string } | null = null;
+  for (let i = 0; i < totalChunks; i++) {
+    if (received.has(i)) {
+      const pct = Math.min(92, Math.round(((i + 1) / totalChunks) * 90));
+      opts.onProgress?.(pct, `Resuming ${opts.file.name} (${i + 1}/${totalChunks})…`);
+      continue;
+    }
+
+    const start = i * chunkSize;
+    const end = Math.min(totalBytes, start + chunkSize);
+    const slice = opts.file.slice(start, end);
+    let lastErr: Error | null = null;
+    let ok = false;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "x-upload-id": uploadKey,
+            "x-chunk-index": String(i),
+            "x-total-chunks": String(totalChunks),
+            "x-total-bytes": String(totalBytes),
+            "x-firsttake-filename": encodeURIComponent(opts.file.name),
+          },
+          body: slice,
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          complete?: boolean;
+          project?: { id: string };
+          error?: string;
+        };
+        if (res.ok) {
+          ok = true;
+          if (data.complete && data.project) finalProject = data.project;
+          const pct = Math.min(95, Math.round(((i + 1) / totalChunks) * 92));
+          opts.onProgress?.(
+            pct,
+            i === totalChunks - 1 ? "Preparing video for editing…" : `Uploading ${opts.file.name} (${i + 1}/${totalChunks})…`,
+          );
+          break;
+        }
+        lastErr = new Error(data.error || `Import failed (HTTP ${res.status})`);
+        if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+          throw lastErr;
+        }
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        if (/unsupported|limit|invalid|playable|empty/i.test(lastErr.message)) {
+          throw lastErr;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+    }
+    if (!ok) {
+      throw new Error(lastErr?.message || "Network error while importing video. Pick the same file again to resume.");
+    }
+  }
+
+  if (!finalProject) {
+    throw new Error("Upload finished but server did not return the created project.");
+  }
+  return { project: finalProject };
+}

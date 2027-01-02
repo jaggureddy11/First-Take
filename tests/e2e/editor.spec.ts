@@ -292,6 +292,41 @@ test.describe.serial("Stage 2 + Stage 4: auth isolation, editor & export verific
     // Friend still cannot fetch the newly uploaded chunked recording!
     expect((await friendReq.get(`/api/projects/${ownerProj.id}/media`)).status()).toBe(404);
 
+    // Verify chunked resumable import endpoint (2 chunks → assembled playable MP4 project).
+    const impBuf = fs.readFileSync(fixtures.mp4);
+    const impMid = Math.floor(impBuf.length / 2);
+    const impId = "imp-chunked-e2e-1";
+    const ic0 = await request.post("/api/projects/import/upload", {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "x-upload-id": impId,
+        "x-chunk-index": "0",
+        "x-total-chunks": "2",
+        "x-total-bytes": String(impBuf.length),
+        "x-firsttake-filename": "chunked-demo.mp4",
+      },
+      data: impBuf.subarray(0, impMid),
+    });
+    expect(ic0.status()).toBe(200);
+    expect((await ic0.json()).complete).toBe(false);
+    const ic1 = await request.post("/api/projects/import/upload", {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "x-upload-id": impId,
+        "x-chunk-index": "1",
+        "x-total-chunks": "2",
+        "x-total-bytes": String(impBuf.length),
+        "x-firsttake-filename": "chunked-demo.mp4",
+      },
+      data: impBuf.subarray(impMid),
+    });
+    expect(ic1.status()).toBe(201);
+    expect((await ic1.json()).complete).toBe(true);
+
+    // Disk health endpoint returns real numbers.
+    const usageJson = (await (await request.get("/api/usage")).json()) as { disk?: { freeBytes: number } };
+    expect(usageJson.disk?.freeBytes).toBeGreaterThan(0);
+
     await friendCtx.close();
   });
 

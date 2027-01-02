@@ -370,11 +370,29 @@ export default function EditPage() {
         }
         prevOutTimeRef.current = nextOut;
         setOutputTime(nextOut);
+        // Live preview music ducking matching FFmpeg sidechaincompress during active speech words.
+        const m = musicAudioRef.current;
+        if (m && edl && project) {
+          const musicEv = edl.events.find((e) => e.type === "music" && e.enabled);
+          const baseVol =
+            musicEv && musicEv.type === "music" ? musicEv.volume : project.brand.musicVolume;
+          const duckEnabled = musicEv && musicEv.type === "music" ? musicEv.duckUnderSpeech !== false : true;
+          const speakingNow =
+            duckEnabled &&
+            resolved.mappedWords.some(
+              (mw) =>
+                !mw.word.deleted &&
+                nextOut >= mw.outStartSec - 0.18 &&
+                nextOut <= mw.outEndSec + 0.18,
+            );
+          const targetVol = Math.max(0, Math.min(1, speakingNow ? baseVol * 0.28 : baseVol));
+          m.volume = m.volume + (targetVol - m.volume) * 0.35;
+        }
       }
     };
     const timer = window.setInterval(tick, 40);
     return () => window.clearInterval(timer);
-  }, [playing, muted, resolved.spans, resolved.resolvedEvents, resolved.totalDurationSec]);
+  }, [playing, muted, edl, project, resolved.spans, resolved.mappedWords, resolved.resolvedEvents, resolved.totalDurationSec]);
 
   const requireCloudConsent = (action: () => void) => {
     if (cloudConsent) {

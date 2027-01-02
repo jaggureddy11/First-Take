@@ -8,6 +8,7 @@ import { opfsStorage } from "@/lib/opfs-storage";
 import type { RecoverableSessionSummary } from "@/lib/providers/storage";
 import type { Project } from "@/lib/schemas/project";
 import { formatBytes } from "@/lib/sync";
+import { uploadImportChunked } from "@/lib/upload/chunked-upload";
 
 function formatDuration(ms: number): string {
   if (!ms || ms <= 0) return "—";
@@ -58,6 +59,13 @@ export default function HomeLibraryPage() {
     storageBytesUsed: number;
     storageLimitBytes: number;
   } | null>(null);
+  const [disk, setDisk] = useState<{
+    freeBytes: number;
+    totalBytes: number;
+    freePct: number;
+    lowDisk: boolean;
+  } | null>(null);
+  const [cleaningTemp, setCleaningTemp] = useState(false);
   const [showInvites, setShowInvites] = useState(false);
   const [invites, setInvites] = useState<Array<{ code: string; emailHint?: string; expiresAtIso: string; usedBy?: string }>>([]);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -102,9 +110,10 @@ export default function HomeLibraryPage() {
         setUsage(me.usage);
       }
 
-      const [res, trashRes] = await Promise.all([
+      const [res, trashRes, usageRes] = await Promise.all([
         fetch("/api/projects", { cache: "no-store" }),
         fetch("/api/trash", { cache: "no-store" }),
+        fetch("/api/usage", { cache: "no-store" }),
       ]);
       if (res.status === 401) {
         router.replace("/login");
@@ -118,6 +127,12 @@ export default function HomeLibraryPage() {
           items?: Array<{ id: string; title: string; deletedAtIso: string; expiresAtIso: string; bytes: number }>;
         };
         setTrashItems(td.items ?? []);
+      }
+      if (usageRes.ok) {
+        const ud = (await usageRes.json()) as {
+          disk?: { freeBytes: number; totalBytes: number; freePct: number; lowDisk: boolean } | null;
+        };
+        setDisk(ud.disk ?? null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load projects.");
@@ -262,48 +277,43 @@ export default function HomeLibraryPage() {
     }
   };
 
+  const handleCleanTempFiles = async () => {
+    setCleaningTemp(true);
+    try {
+      const res = await fetch("/api/usage", { method: "POST" });
+      if (res.ok) {
+        const d = (await res.json()) as {
+          cleaned?: { removedCount: number; freedBytes: number };
+          disk?: { freeBytes: number; totalBytes: number; freePct: number; lowDisk: boolean } | null;
+        };
+        if (d.disk) setDisk(d.disk);
+        setNotice(
+          d.cleaned && d.cleaned.removedCount > 0
+            ? `Cleaned ${d.cleaned.removedCount} old temporary item(s) (${formatBytes(d.cleaned.freedBytes)}). No projects were touched.`
+            : "No old temporary files to clean. Your projects are untouched.",
+        );
+      }
+    } finally {
+      setCleaningTemp(false);
+    }
+  };
+
   const handleImportVideo = (file: File | undefined | null) => {
     if (!file || importing) return;
     setError(null);
     setImporting({ pct: 2, stage: `Uploading ${file.name}…` });
-
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/projects/import", true);
-    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
-    xhr.setRequestHeader("x-firsttake-filename", encodeURIComponent(file.name));
-
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable && ev.total > 0) {
-        const pct = Math.min(90, Math.round((ev.loaded / ev.total) * 90));
-        setImporting({
-          pct,
-          stage: pct >= 90 ? "Preparing video for editing…" : `Uploading ${file.name}…`,
-        });
-      }
-    };
-    xhr.upload.onload = () => {
-      setImporting({ pct: 92, stage: "Preparing video for editing…" });
-    };
-    xhr.onload = () => {
-      try {
-        const data = JSON.parse(xhr.responseText || "{}") as { project?: Project; error?: string };
-        if (xhr.status >= 200 && xhr.status < 300 && data.project) {
-          setImporting({ pct: 100, stage: "Opening editor & starting captions…" });
-          window.location.href = `/projects/${data.project.id}/edit?autoTranscribe=1`;
-        } else {
-          setImporting(null);
-          setError(data.error || `Import failed (${xhr.status}).`);
-        }
-      } catch {
+    void uploadImportChunked({
+      file,
+      onProgress: (pct, stage) => setImporting({ pct, stage }),
+    })
+      .then((res) => {
+        setImporting({ pct: 100, stage: "Opening editor & starting captions…" });
+        window.location.href = `/projects/${res.project.id}/edit?autoTranscribe=1`;
+      })
+      .catch((err) => {
         setImporting(null);
-        setError("Import failed unexpectedly.");
-      }
-    };
-    xhr.onerror = () => {
-      setImporting(null);
-      setError("Network error while importing video.");
-    };
-    xhr.send(file);
+        setError(err instanceof Error ? err.message : "Import failed unexpectedly.");
+      });
   };
 
   return (
@@ -422,6 +432,27 @@ export default function HomeLibraryPage() {
               className="text-[var(--muted-light)] hover:text-[var(--text-light)]"
             >
               Got it
+            </button>
+          </section>
+        )}
+        {disk?.lowDisk && (
+          <section
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded border border-[var(--line-light)] bg-[var(--surface-light)] px-5 py-3 text-xs"
+          >
+            <div>
+              <span className="font-semibold">Low disk space ({formatBytes(disk.freeBytes)} free, {disk.freePct}%).</span>{" "}
+              <span className="text-[var(--muted-light)]">
+                Delete old exports or clean temporary files. Your projects are never deleted by cleanup.
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={cleaningTemp}
+              onClick={() => void handleCleanTempFiles()}
+              className="rounded border border-[var(--line-light)] px-3 py-1.5 font-medium hover:border-[var(--text-light)] disabled:opacity-50"
+            >
+              {cleaningTemp ? "Cleaning…" : "Clean temp files"}
             </button>
           </section>
         )}

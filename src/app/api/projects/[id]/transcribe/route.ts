@@ -4,16 +4,11 @@ import { CaptionLanguageSchema } from "@/lib/schemas/transcript";
 import {
   formatFriendlyServiceError,
   getUserQuotaUsage,
-  readUserDictionary,
-  recordCaptionUsage,
-  releaseCaptionReservation,
   requireProjectAccess,
   reserveCaptionSeconds,
 } from "@/lib/server/auth";
+import { buildTranscribeRunner, type TranscribeRetrySpec } from "@/lib/server/job-runners";
 import { enqueueJob } from "@/lib/server/jobs";
-import { getProjectSourcePath, saveTranscript } from "@/lib/server/project-store";
-import { SarvamTranscriber } from "@/lib/server/sarvam-transcriber";
-import { WhisperCppTranscriber } from "@/lib/server/whisper-transcriber";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,46 +55,20 @@ export async function POST(req: Request, ctx: Ctx) {
       reservationId = resv.reservationId;
     }
 
-    const sourcePath = getProjectSourcePath(id, project.sourceMedia.filename);
-    const userDict = parsed.data.applyDictionary ? readUserDictionary(user) : {};
+    const spec: TranscribeRetrySpec = {
+      language: parsed.data.language,
+      tier: parsed.data.tier,
+      customWords: parsed.data.customWords,
+      applyDictionary: parsed.data.applyDictionary,
+    };
 
     const job = enqueueJob(
       id,
       "transcribe",
       "Queued for captions…",
-      async (handle) => {
-        let billedSec = 0;
-        try {
-          const transcriber = useSarvam ? new SarvamTranscriber() : new WhisperCppTranscriber();
-          const transcript = await transcriber.transcribe({
-            audioPath: sourcePath,
-            language: parsed.data.language,
-            tier: parsed.data.tier,
-            customWords: parsed.data.customWords,
-            applyDictionary: parsed.data.applyDictionary,
-            dictionary: userDict,
-            signal: handle.signal,
-            onProgress: (pct, msg) => handle.update(pct, msg),
-            onChunkBilled: useSarvam
-              ? (sec) => {
-                  billedSec += sec;
-                  recordCaptionUsage(user.id, sec);
-                }
-              : undefined,
-          });
-          saveTranscript(id, transcript);
-          if (useSarvam && billedSec === 0 && transcript.audioDurationSec > 0 && !transcript.notice?.includes("No speech")) {
-            recordCaptionUsage(user.id, transcript.audioDurationSec);
-          }
-          handle.complete({ transcript });
-        } catch (err) {
-          const friendly = formatFriendlyServiceError(err);
-          handle.fail(new Error(friendly.message));
-        } finally {
-          if (reservationId) releaseCaptionReservation(reservationId);
-        }
-      },
+      buildTranscribeRunner(id, user.id, spec, reservationId),
       user.id,
+      spec,
     );
 
     return NextResponse.json({ jobId: job.id, status: job.status }, { status: 202 });

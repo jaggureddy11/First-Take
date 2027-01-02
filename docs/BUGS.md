@@ -60,3 +60,14 @@ Reproduced against `.firsttake-data/projects/proj-20261230100645-fe15f5` (`"Reel
   - Added dynamic `getDataRoot()` / `getProjectsDir()` / `getTrashDir()` / `getDictionaryPath()` getters so tests can always isolate via `FIRSTTAKE_DATA_DIR`.
   - Added `scripts/backup.mjs` (`pnpm backup`) and `scripts/restore.mjs` (`pnpm restore`) with SHA-256 checksum verification, path-traversal checks, staging validation, and `--force` safety backup.
   - Verified in isolated temp dir (`tests/unit/project-store.test.ts`); real `.firsttake-data/projects/proj-20270101120611-56dc59` and `dictionary.json` untouched.
+
+## B8. Preview-vs-export & visual parity bugs caught by real-Chrome Playwright (Stage 2 Fixed)
+- **Found & fixed by `tests/e2e/editor.spec.ts` (real Chrome 159 + pixel/frame diff):**
+  1. **Stale EDL race on `Suggest edits`:** Clicking `Suggest edits` within `300 ms` of clicking `Yellow Punch` caused `POST /director` to read stale `captionStyle: "clean"` from disk and overwrite `"yellow_punch"`. Fixed via `flushSaveAsync()` inside `runDirector()` (`src/app/projects/[id]/edit/page.tsx`).
+  2. **White-on-white `keyword` and `step` badges:** `templates.ts` hardcoded `color:#ffffff` on `background:var(--ft-accent)` (default `#EDEDEF`). Fixed to `color:var(--ft-cta-fg)` for WCAG-contrast text.
+  3. **Double-highlighted caption words at boundaries:** `[start-0.02, end+0.04]` lit up two adjacent words simultaneously. Fixed to select exactly one active word per frame, plus defensive `if (!res.event.enabled) continue;`.
+  4. **Filler word in `rules-director` keyword phrase:** `"firsttake um"` appeared when a filler sat after the keyword. Fixed by filtering `w.kind !== "filler"` before selecting keyword phrases.
+  5. **Thumbnail title text never burned onto JPEG:** Only wrote a `.txt` sidecar. Added headless Chrome `renderThumbnailWithTitle()` in `src/lib/server/ffmpeg-renderer.ts` (verified pixel diff + visual inspection on `thumb-16x9.jpg`).
+  6. **Music preview & disabled music export mismatch:** Added synced `<audio>` music preview + YouTube end-screen `#1b1c1e` backdrop in `/edit`, respected disabled `music` events in `ffmpeg-renderer.ts`, fixed hardcoded `cropOffsetY: 0.5` + polling cleanup in `/export`, and switched CDP port to OS-assigned free port (`getFreePort()`).
+  7. **404 favicon console error:** Added `src/app/icon.svg` matching the joined-`tt` monogram badge.
+  8. **Cloud speech consent:** Added one-time consent dialog (`localStorage: firsttake:cloud-speech-consent:v1`) with plain copy and zero model names before cloud captioning / smart edit.

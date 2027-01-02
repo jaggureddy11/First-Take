@@ -51,6 +51,7 @@ export default function EditPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const musicAudioRef = useRef<HTMLAudioElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const lastSavedRef = useRef<{ transcript: Transcript | null; edl: Edl } | null>(null);
@@ -69,6 +70,8 @@ export default function EditPage() {
   const [muted, setMuted] = useState(false);
   const [showSafeZones, setShowSafeZones] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [cloudConsent, setCloudConsent] = useState<boolean>(false);
+  const [pendingCloudAction, setPendingCloudAction] = useState<(() => void) | null>(null);
   const [transcriptQuery, setTranscriptQuery] = useState("");
   const [future, setFuture] = useState<Array<{ transcript: Transcript | null; edl: Edl }>>([]);
 
@@ -125,6 +128,13 @@ export default function EditPage() {
   }, [id]);
 
   useEffect(() => {
+    try {
+      if (window.localStorage.getItem("firsttake:cloud-speech-consent:v1") === "accepted") {
+        setCloudConsent(true);
+      }
+    } catch {
+      // Ignore storage errors.
+    }
     void loadAll();
   }, [loadAll]);
 
@@ -287,6 +297,7 @@ export default function EditPage() {
         const nextIdx = spanIdxRef.current + 1;
         if (nextIdx >= resolved.spans.length) {
           v.pause();
+          musicAudioRef.current?.pause();
           setPlaying(false);
           setOutputTime(resolved.totalDurationSec);
           return;
@@ -318,6 +329,26 @@ export default function EditPage() {
     return () => window.clearInterval(timer);
   }, [playing, muted, resolved.spans, resolved.resolvedEvents, resolved.totalDurationSec]);
 
+  const requireCloudConsent = (action: () => void) => {
+    if (cloudConsent) {
+      action();
+      return;
+    }
+    setPendingCloudAction(() => action);
+  };
+
+  const acceptCloudConsent = () => {
+    setCloudConsent(true);
+    try {
+      window.localStorage.setItem("firsttake:cloud-speech-consent:v1", "accepted");
+    } catch {
+      // Ignore storage errors.
+    }
+    const fn = pendingCloudAction;
+    setPendingCloudAction(null);
+    fn?.();
+  };
+
   const seekOutput = (outSec: number) => {
     const clamped = Math.max(0, Math.min(totalWithTail, outSec));
     prevOutTimeRef.current = clamped;
@@ -329,6 +360,10 @@ export default function EditPage() {
       if (idx >= 0) spanIdxRef.current = idx;
       v.currentTime = mapped.sourceTimeSec;
     }
+    const m = musicAudioRef.current;
+    if (m && Number.isFinite(m.duration) && m.duration > 0) {
+      m.currentTime = clamped % m.duration;
+    }
   };
 
   const togglePlay = () => {
@@ -336,23 +371,49 @@ export default function EditPage() {
     if (!v || resolved.spans.length === 0) return;
     if (playing) {
       v.pause();
+      musicAudioRef.current?.pause();
       setPlaying(false);
     } else {
       v.playbackRate = playbackRate;
       if (outputTime >= resolved.totalDurationSec - 0.1) seekOutput(0);
       else seekOutput(outputTime);
       void v.play().catch(() => {});
+      const m = musicAudioRef.current;
+      if (m) {
+        m.playbackRate = playbackRate;
+        void m.play().catch(() => {});
+      }
       setPlaying(true);
     }
   };
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.playbackRate = playbackRate;
+    if (musicAudioRef.current) musicAudioRef.current.playbackRate = playbackRate;
   }, [playbackRate]);
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.muted = muted;
+    if (musicAudioRef.current) musicAudioRef.current.muted = muted;
   }, [muted]);
+
+  // Keep music preview synchronized with play state and edited music volume.
+  useEffect(() => {
+    const m = musicAudioRef.current;
+    if (!m || !edl || !project) return;
+    const musicEvents = edl.events.filter((e) => e.type === "music");
+    const enabledMusic = musicEvents.find((e) => e.enabled);
+    const shouldPlayMusic = musicEvents.length === 0 || Boolean(enabledMusic);
+    const vol =
+      enabledMusic && enabledMusic.type === "music"
+        ? enabledMusic.volume
+        : project.brand.musicVolume;
+    m.volume = Math.max(0, Math.min(1, vol));
+    m.muted = muted || !shouldPlayMusic;
+    if (!playing || !shouldPlayMusic) {
+      m.pause();
+    }
+  }, [edl, project, muted, playing]);
 
   // Keep playhead clamped within the edited output timeline whenever cuts shorten it.
   useEffect(() => {
@@ -370,7 +431,11 @@ export default function EditPage() {
     }
   }, [outputTime, totalWithTail, resolved.spans]);
 
-  const runTranscribe = async () => {
+  const runTranscribe = async (bypassConsent = false) => {
+    if (!bypassConsent && !cloudConsent) {
+      requireCloudConsent(() => void runTranscribe(true));
+      return;
+    }
     setError(null);
     const customWords = customWordsRaw
       .split(",")
@@ -533,10 +598,43 @@ export default function EditPage() {
     commitChange(restoredTranscript, { ...edl, segments: [fullSegment] });
   };
 
-  const runDirector = async (command?: string, mode: "rules" | "auto" = "rules") => {
+  const flushSaveAsync = useCallback(async (): Promise<void> => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = lastSavedRef.current;
+    if (!pending) return;
+    lastSavedRef.current = null;
+    const tasks: Array<Promise<unknown>> = [
+      fetch(`/api/projects/${id}/edl`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(pending.edl),
+      }).catch(() => {}),
+    ];
+    if (pending.transcript) {
+      tasks.push(
+        fetch(`/api/projects/${id}/transcript`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(pending.transcript),
+        }).catch(() => {}),
+      );
+    }
+    await Promise.all(tasks);
+  }, [id]);
+
+  const runDirector = async (command?: string, mode: "rules" | "auto" = "rules", bypassConsent = false) => {
+    if (mode === "auto" && !bypassConsent && !cloudConsent) {
+      requireCloudConsent(() => void runDirector(command, mode, true));
+      return;
+    }
     setAiBusy(true);
     setAiMessage(null);
     try {
+      // Flush any debounced caption/style/cut edits first so the server never reads stale EDL/transcript.
+      await flushSaveAsync();
       const res = await fetch(`/api/projects/${id}/director`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1037,9 +1135,42 @@ export default function EditPage() {
   const cx = crop.x + crop.width / 2 - crop.effectiveWidth / 2;
   const cy = crop.y + crop.height / 2 - crop.effectiveHeight / 2;
 
+  const inEndScreen = edl.youtubeEndScreenSec > 0 && outputTime >= resolved.totalDurationSec;
+
   return (
     <ViewportGuard theme="dark">
       <div className="flex h-screen flex-col overflow-hidden bg-[var(--stage-bg)] text-[var(--stage-fg)]">
+        {pendingCloudAction && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Cloud speech service consent"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          >
+            <div className="max-w-md space-y-4 rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] p-5 text-sm text-[var(--stage-fg)]">
+              <h2 className="text-base font-semibold">Allow cloud speech processing?</h2>
+              <p className="text-xs leading-relaxed text-[var(--stage-muted)]">
+                To generate captions and smart edit suggestions, your audio track and transcript are sent to a cloud speech service for processing. Your video stays stored on this server and is never published.
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingCloudAction(null)}
+                  className="rounded border border-[var(--stage-line)] px-3 py-1.5 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={acceptCloudConsent}
+                  className="rounded bg-[var(--stage-fg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--stage-bg)]"
+                >
+                  Agree &amp; continue
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         <StudioHeader
           projectId={id}
           projectTitle={project.title}
@@ -1446,8 +1577,18 @@ export default function EditPage() {
                     ? { width: `${frameW}px`, height: `${frameH}px` }
                     : { aspectRatio: `${targetAspect}`, maxHeight: "100%", maxWidth: "100%" }
                 }
-                className="relative overflow-hidden rounded border border-[var(--stage-line)] bg-black"
+                className={`relative overflow-hidden rounded border border-[var(--stage-line)] ${
+                  inEndScreen ? "bg-[var(--stage-bg)]" : "bg-black"
+                }`}
               >
+                {project.brand.musicTrack && (
+                  <audio
+                    ref={musicAudioRef}
+                    src={`/api/projects/${id}/assets/${project.brand.musicTrack.filename}`}
+                    loop
+                    preload="auto"
+                  />
+                )}
                 <video
                   ref={videoRef}
                   src={`/api/projects/${id}/media`}
@@ -1468,6 +1609,7 @@ export default function EditPage() {
                     height: `${srcH * scale}px`,
                     maxWidth: "none",
                     maxHeight: "none",
+                    opacity: inEndScreen ? 0 : 1,
                     transform: `translate(-50%, -50%) translate(${-cx * scale}px, ${-cy * scale}px) scale(${activeZoomScale}) rotate(${previewRot}deg)`,
                   }}
                   className="pointer-events-none"

@@ -81,13 +81,14 @@ export function buildRulesBasedEdlEvents(options: RulesDirectorOptions): EdlEven
     "have", "has", "had", "not", "but", "what", "when", "where", "how", "why", "who",
     "from", "into", "about", "just", "very", "here", "there", "will", "can", "all",
   ]);
-  const keywordIdx = activeWords.findIndex((w, i) => {
+  const contentWords = activeWords.filter((w) => w.kind !== "filler");
+  const keywordIdx = contentWords.findIndex((w, i) => {
     if (i < 1) return false;
     const clean = w.text.replace(/[^\p{L}\p{N}]/gu, "");
     return /\d/.test(clean) || (clean.length >= 6 && !stopWords.has(clean.toLowerCase()));
   });
   if (keywordIdx >= 0) {
-    const slice = activeWords.slice(keywordIdx, Math.min(activeWords.length, keywordIdx + 2));
+    const slice = contentWords.slice(keywordIdx, Math.min(contentWords.length, keywordIdx + 2));
     const kwText = slice.map((w) => w.text.replace(/[.,!?]+$/, "")).join(" ");
     events.push({
       id: "rule-keyword-1",

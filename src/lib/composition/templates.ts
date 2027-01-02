@@ -406,7 +406,7 @@ function renderGraphicTemplate(
         ${subtitle || ctx.brand.handle ? `<div style="font-size:${Math.round(baseUnit * 0.58)}px;color:#b0b4ba;">${subtitle || escapeHtml(ctx.brand.handle)}</div>` : ""}
       </div>`;
     case "keyword":
-      return `<div class="ft-card ft-anim-in" style="left:${ctx.safeLeft}px;top:${ctx.safeTop + baseUnit}px;max-width:${ctx.width - ctx.safeLeft - ctx.safeRight}px;background:var(--ft-accent);border-color:rgba(255,255,255,0.28);color:#ffffff;padding:0.4em 0.85em;">
+      return `<div class="ft-card ft-anim-in" style="left:${ctx.safeLeft}px;top:${ctx.safeTop + baseUnit}px;max-width:${ctx.width - ctx.safeLeft - ctx.safeRight}px;background:var(--ft-accent);border-color:rgba(255,255,255,0.28);color:var(--ft-cta-fg);padding:0.4em 0.85em;">
         <div style="font-size:${Math.round(baseUnit * 1.05)}px;font-weight:600;letter-spacing:-0.01em;">${text || title || "Key point"}</div>
       </div>`;
     case "numbered_list": {
@@ -424,7 +424,7 @@ function renderGraphicTemplate(
     }
     case "step":
       return `<div class="ft-card ft-anim-in" style="left:${ctx.safeLeft}px;top:${ctx.safeTop + baseUnit}px;display:inline-flex;align-items:center;gap:0.6em;padding:0.4em 0.75em;">
-        <span style="display:inline-flex;align-items:center;justify-content:center;min-width:1.9em;height:1.9em;border-radius:999px;background:var(--ft-accent);color:#fff;font-size:${Math.round(baseUnit * 0.75)}px;font-weight:600;">${props.stepNumber ?? 1}</span>
+        <span style="display:inline-flex;align-items:center;justify-content:center;min-width:1.9em;height:1.9em;border-radius:999px;background:var(--ft-accent);color:var(--ft-cta-fg);font-size:${Math.round(baseUnit * 0.75)}px;font-weight:600;">${props.stepNumber ?? 1}</span>
         <span style="font-size:${Math.round(baseUnit * 0.86)}px;font-weight:600;">${title || text || "Step"}</span>
       </div>`;
     case "comparison":
@@ -563,6 +563,7 @@ export function buildOverlayMarkup(input: OverlayRenderInput): string {
   // Active EDL graphics & CTAs
   let effectiveCaptionStyle: CaptionStyleId = input.captionStyle;
   for (const res of input.resolvedEvents) {
+    if (!res.event.enabled) continue;
     if (timeSec < res.outStartSec || timeSec > res.outEndSec) continue;
     const ev = res.event;
     if (ev.type === "caption_style") {
@@ -611,10 +612,26 @@ export function buildOverlayMarkup(input: OverlayRenderInput): string {
       (c) => timeSec >= c.outStartSec - 0.02 && timeSec <= c.outEndSec + 0.12,
     );
     if (activeCue) {
+      // Pick exactly one active word at any instant so adjacent word boundaries never double-highlight.
+      let activeIdx = -1;
+      for (let i = 0; i < activeCue.words.length; i++) {
+        const mw = activeCue.words[i]!;
+        if (timeSec >= mw.outStartSec - 0.01 && timeSec < mw.outEndSec) {
+          activeIdx = i;
+        }
+      }
+      if (activeIdx === -1) {
+        for (let i = activeCue.words.length - 1; i >= 0; i--) {
+          if (timeSec >= activeCue.words[i]!.outStartSec - 0.01) {
+            activeIdx = i;
+            break;
+          }
+        }
+      }
       const wordsHtml = activeCue.words
-        .map((mw) => {
-          const isCurrent = timeSec >= mw.outStartSec - 0.02 && timeSec <= mw.outEndSec + 0.04;
-          const isUpcoming = timeSec < mw.outStartSec - 0.02;
+        .map((mw, i) => {
+          const isCurrent = i === activeIdx;
+          const isUpcoming = activeIdx >= 0 ? i > activeIdx : timeSec < mw.outStartSec;
           const cls = isCurrent
             ? "ft-word ft-word-active"
             : isUpcoming

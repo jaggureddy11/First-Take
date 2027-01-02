@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StudioHeader } from "@/components/studio-header";
 import {
   computeCropBox,
@@ -29,10 +29,18 @@ export default function ExportPage() {
   const [burnCaptions, setBurnCaptions] = useState(true);
   const [normalizeLoudness, setNormalizeLoudness] = useState(true);
   const [cropOffsetX, setCropOffsetX] = useState(0.5);
+  const [cropOffsetY, setCropOffsetY] = useState(0.5);
   const [thumbnailTimeSec, setThumbnailTimeSec] = useState(0.5);
   const [thumbnailTitle, setThumbnailTitle] = useState("");
   const [job, setJob] = useState<JobStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+    };
+  }, []);
 
   const load = useCallback(async (preserveSelection = false) => {
     if (!preserveSelection) setLoading(true);
@@ -44,6 +52,7 @@ export default function ExportPage() {
       if (!preserveSelection) {
         setRatios([data.project.framing.aspectRatio]);
         setCropOffsetX(data.project.framing.cropOffsetX);
+        setCropOffsetY(data.project.framing.cropOffsetY);
         if (typeof data.edl?.burnCaptions === "boolean") {
           setBurnCaptions(data.edl.burnCaptions);
         }
@@ -75,6 +84,7 @@ export default function ExportPage() {
         burnCaptions,
         normalizeLoudness,
         cropOffsetX,
+        cropOffsetY,
         thumbnailTimeSec,
         thumbnailTitle: thumbnailTitle.trim() || null,
       }),
@@ -87,6 +97,7 @@ export default function ExportPage() {
     const jobId = body.jobId;
     setJob({ id: jobId, status: "running", percent: 1, stage: "Starting…", error: null });
 
+    if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
     const poll = window.setInterval(async () => {
       try {
         const jr = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
@@ -94,14 +105,18 @@ export default function ExportPage() {
         setJob(jd.job);
         if (jd.job.status === "done") {
           window.clearInterval(poll);
+          pollTimerRef.current = null;
           await load(true);
         } else if (jd.job.status === "error" || jd.job.status === "cancelled") {
           window.clearInterval(poll);
+          pollTimerRef.current = null;
         }
       } catch {
         window.clearInterval(poll);
+        pollTimerRef.current = null;
       }
     }, 600);
+    pollTimerRef.current = poll;
   };
 
   const cancelExport = async () => {
@@ -138,7 +153,7 @@ export default function ExportPage() {
     project.framing.rotationDeg,
     primaryRatio,
     cropOffsetX,
-    0.5,
+    cropOffsetY,
   );
   const upscaleWarning = getUpscaleWarning(crop.width, crop.height, primaryRatio);
 
@@ -209,7 +224,7 @@ export default function ExportPage() {
           </div>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-[var(--muted-light)]">Thumbnail title note (saved as text sidecar)</span>
+            <span className="text-[var(--muted-light)]">Thumbnail title (optional, rendered on JPEG)</span>
             <input
               type="text"
               value={thumbnailTitle}

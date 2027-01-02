@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -154,6 +155,137 @@ function buildInlineFontCss(): string {
   return rules.join("\n");
 }
 
+function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close((err) => {
+        if (err) reject(err);
+        else if (port > 0) resolve(port);
+        else reject(new Error("Could not allocate free port"));
+      });
+    });
+  });
+}
+
+async function renderThumbnailWithTitle(params: {
+  baseJpgPath: string;
+  outJpgPath: string;
+  title: string;
+  width: number;
+  height: number;
+  tmpDir: string;
+  signal?: AbortSignal;
+}): Promise<boolean> {
+  const chromePath = findChromeExecutable();
+  if (!chromePath || !fs.existsSync(params.baseJpgPath)) return false;
+
+  const imgB64 = fs.readFileSync(params.baseJpgPath).toString("base64");
+  const fontCss = buildInlineFontCss();
+  const safeTitle = escapeHtml(params.title.trim());
+  const fontSize = Math.round(Math.min(params.width, params.height) * 0.085);
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+${fontCss}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:${params.width}px;height:${params.height}px;overflow:hidden;position:relative;background:#000;font-family:"Instrument Sans","Noto Sans Devanagari","Noto Sans Kannada","Noto Sans Telugu","Noto Sans Tamil",sans-serif}
+img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.shade{position:absolute;left:0;right:0;bottom:0;height:48%;background:linear-gradient(to top,rgba(0,0,0,0.78),rgba(0,0,0,0))}
+.title{position:absolute;left:6%;right:6%;bottom:8%;color:#fff;font-size:${fontSize}px;font-weight:700;line-height:1.08;letter-spacing:-0.025em;text-shadow:0 4px 18px rgba(0,0,0,0.65);word-break:break-word}
+</style></head><body><img src="data:image/jpeg;base64,${imgB64}" /><div class="shade"></div><div class="title">${safeTitle}</div></body></html>`;
+
+  const port = await getFreePort();
+  const profileDir = path.join(params.tmpDir, "chrome-thumb-prof");
+  fs.mkdirSync(profileDir, { recursive: true });
+  const chrome = spawn(
+    chromePath,
+    [
+      "--headless=new",
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profileDir}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-gpu-sandbox",
+      "--hide-scrollbars",
+      `--window-size=${params.width},${params.height}`,
+      "about:blank",
+    ],
+    { stdio: "ignore" },
+  );
+  let ws: WebSocket | null = null;
+  try {
+    let pageUrl: string | null = null;
+    for (let i = 0; i < 40; i++) {
+      if (params.signal?.aborted) throw new Error("Export cancelled");
+      try {
+        const resp = await fetch(`http://127.0.0.1:${port}/json/list`);
+        const list = (await resp.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+        const target = list.find((t) => t.type === "page");
+        if (target?.webSocketDebuggerUrl) {
+          pageUrl = target.webSocketDebuggerUrl;
+          break;
+        }
+      } catch {
+        // Wait for CDP startup
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    if (!pageUrl) return false;
+    ws = new WebSocket(pageUrl);
+    await new Promise<void>((res, rej) => {
+      ws!.onopen = () => res();
+      ws!.onerror = () => rej(new Error("Chrome CDP socket failed"));
+    });
+    let nextId = 0;
+    const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(String(event.data)) as { id?: number; result?: Record<string, unknown>; error?: unknown };
+      if (msg.id && pending.has(msg.id)) {
+        const p = pending.get(msg.id)!;
+        pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(JSON.stringify(msg.error)));
+        else p.resolve(msg.result ?? {});
+      }
+    };
+    const send = (method: string, methodParams: Record<string, unknown> = {}) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const id = ++nextId;
+        pending.set(id, { resolve, reject });
+        ws!.send(JSON.stringify({ id, method, params: methodParams }));
+      });
+    await send("Page.enable");
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: params.width,
+      height: params.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    const frameTree = await send("Page.getFrameTree");
+    const frameId = ((frameTree.frameTree as { frame?: { id?: string } })?.frame?.id) ?? "";
+    if (!frameId) return false;
+    await send("Page.setDocumentContent", { frameId, html });
+    await send("Runtime.evaluate", { expression: "document.fonts.ready", awaitPromise: true });
+    const shot = await send("Page.captureScreenshot", {
+      format: "jpeg",
+      quality: 92,
+      fromSurface: true,
+      clip: { x: 0, y: 0, width: params.width, height: params.height, scale: 1 },
+    });
+    fs.writeFileSync(params.outJpgPath, Buffer.from(String(shot.data || ""), "base64"));
+    return true;
+  } finally {
+    try {
+      ws?.close();
+    } catch {
+      // Ignore close error.
+    }
+    chrome.kill("SIGTERM");
+  }
+}
+
 /**
  * Renders transparent overlay PNG frames through a single headless Chrome CDP session
  * using the exact same HTML/CSS composition generator as live preview.
@@ -182,7 +314,7 @@ async function renderOverlayConcatScript(params: {
   }
   if (intervals.length === 0) return null;
 
-  const port = 9450 + Math.floor(Math.random() * 400);
+  const port = await getFreePort();
   const profileDir = path.join(tmpDir, "chrome-prof");
   fs.mkdirSync(profileDir, { recursive: true });
 
@@ -513,14 +645,17 @@ export class FfmpegRenderer implements Renderer {
         nextInputIdx += 1;
       }
 
-      if (input.musicPath && fs.existsSync(input.musicPath)) {
-        const musicEv = resolved.resolvedEvents.find(
-          (r) => r.event.type === "music" && r.event.enabled,
-        );
+      const musicEvents = resolved.resolvedEvents.filter((r) => r.event.type === "music");
+      const enabledMusicEv = musicEvents.find((r) => r.event.enabled);
+      const shouldMixMusic =
+        Boolean(input.musicPath && fs.existsSync(input.musicPath)) &&
+        (musicEvents.length === 0 || Boolean(enabledMusicEv));
+
+      if (shouldMixMusic && input.musicPath) {
         const musicVol =
-          musicEv?.event.type === "music" ? musicEv.event.volume : input.brand.musicVolume;
+          enabledMusicEv?.event.type === "music" ? enabledMusicEv.event.volume : input.brand.musicVolume;
         const shouldDuck =
-          musicEv?.event.type === "music" ? musicEv.event.duckUnderSpeech : true;
+          enabledMusicEv?.event.type === "music" ? enabledMusicEv.event.duckUnderSpeech : true;
 
         ffmpegInputs.push("-stream_loop", "-1", "-i", input.musicPath);
         const vol = Math.max(0, Math.min(1, musicVol)).toFixed(2);
@@ -684,9 +819,21 @@ export class FfmpegRenderer implements Renderer {
           input.signal,
         );
         if (input.thumbnailTitle && input.thumbnailTitle.trim()) {
-          // Title text logged in sidecar; pure FFmpeg build has no libfreetype/drawtext.
-          const safeTitle = escapeHtml(input.thumbnailTitle.trim());
-          fs.writeFileSync(path.join(input.outputDir, `${exportId}-thumb-title.txt`), safeTitle, "utf8");
+          const baseThumbPath = path.join(tmpDir, "thumb-base.jpg");
+          fs.copyFileSync(thumbPath, baseThumbPath);
+          const rendered = await renderThumbnailWithTitle({
+            baseJpgPath: baseThumbPath,
+            outJpgPath: thumbPath,
+            title: input.thumbnailTitle.trim(),
+            width: outW,
+            height: outH,
+            tmpDir,
+            signal: input.signal,
+          });
+          if (!rendered) {
+            const safeTitle = escapeHtml(input.thumbnailTitle.trim());
+            fs.writeFileSync(path.join(input.outputDir, `${exportId}-thumb-title.txt`), safeTitle, "utf8");
+          }
         }
       }
 

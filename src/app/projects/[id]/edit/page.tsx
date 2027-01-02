@@ -93,6 +93,22 @@ export default function EditPage() {
   const [aiBusy, setAiBusy] = useState(false);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
 
+  // One-button Auto edit state (remembers language + style; supports cancel, retry, per-change undo & undo all)
+  type AutoEditChange =
+    | { id: string; label: string; kind: "pauses" }
+    | { id: string; label: string; kind: "fillers" }
+    | { id: string; label: string; kind: "style"; prevStyle: CaptionStyleId }
+    | { id: string; label: string; kind: "event"; eventId: string };
+  const [autoEditRunning, setAutoEditRunning] = useState(false);
+  const [autoEditStep, setAutoEditStep] = useState(0); // 0=idle, 1=captions, 2=pauses/fillers, 3=style+edits, 4=done
+  const [autoEditStatus, setAutoEditStatus] = useState("");
+  const [autoEditError, setAutoEditError] = useState<{ step: number; message: string } | null>(null);
+  const [autoEditBefore, setAutoEditBefore] = useState<{ transcript: Transcript | null; edl: Edl } | null>(null);
+  const [autoEditChanges, setAutoEditChanges] = useState<AutoEditChange[]>([]);
+  const [autoEditUndoneIds, setAutoEditUndoneIds] = useState<Set<string>>(new Set());
+  const autoEditAbortRef = useRef<boolean>(false);
+  const autoEditJobIdRef = useRef<string | null>(null);
+
   // Manual overlay adder
   const [newTemplate, setNewTemplate] = useState<GraphicTemplateId>("keyword");
   const [newOverlayText, setNewOverlayText] = useState("");
@@ -133,11 +149,32 @@ export default function EditPage() {
       if (window.localStorage.getItem("firsttake:cloud-speech-consent:v1") === "accepted") {
         setCloudConsent(true);
       }
+      const savedPrefs = window.localStorage.getItem("firsttake:auto-edit-prefs:v1");
+      if (savedPrefs) {
+        const parsed = JSON.parse(savedPrefs) as { language?: CaptionLanguage; intensity?: EdlIntensity };
+        if (parsed.language && LANGUAGE_OPTIONS.some((l) => l.id === parsed.language)) {
+          setLanguage(parsed.language);
+        }
+        if (parsed.intensity === "clean" || parsed.intensity === "lively" || parsed.intensity === "punchy") {
+          setIntensity(parsed.intensity);
+        }
+      }
     } catch {
       // Ignore storage errors.
     }
     void loadAll();
   }, [loadAll]);
+
+  const saveAutoEditPrefs = (nextLang: CaptionLanguage, nextStyle: EdlIntensity) => {
+    try {
+      window.localStorage.setItem(
+        "firsttake:auto-edit-prefs:v1",
+        JSON.stringify({ language: nextLang, intensity: nextStyle }),
+      );
+    } catch {
+      // Ignore storage errors.
+    }
+  };
 
   useEffect(() => {
     const el = stageRef.current;
@@ -482,6 +519,235 @@ export default function EditPage() {
   const cancelTranscribe = async () => {
     if (!transcribeJob) return;
     await fetch(`/api/jobs/${transcribeJob.id}`, { method: "DELETE" });
+  };
+
+  const cancelAutoEdit = async () => {
+    autoEditAbortRef.current = true;
+    const jid = autoEditJobIdRef.current;
+    if (jid) {
+      await fetch(`/api/jobs/${jid}`, { method: "DELETE" }).catch(() => {});
+    }
+    setAutoEditRunning(false);
+    setAutoEditStatus("Cancelled. Earlier finished steps were kept.");
+  };
+
+  const runAutoEdit = async (startStep = 1, bypassConsent = false) => {
+    if (!project?.sourceMedia || !edl) return;
+    const needsCaptions = !transcript || transcript.words.length === 0;
+    if (startStep <= 1 && needsCaptions && !bypassConsent && !cloudConsent) {
+      requireCloudConsent(() => void runAutoEdit(startStep, true));
+      return;
+    }
+
+    saveAutoEditPrefs(language, intensity);
+    autoEditAbortRef.current = false;
+    setAutoEditError(null);
+    setAutoEditRunning(true);
+    setRightTab("ai");
+
+    if (startStep <= 1 && !autoEditBefore) {
+      setAutoEditBefore({ transcript, edl });
+      setAutoEditChanges([]);
+      setAutoEditUndoneIds(new Set());
+    }
+
+    let curTranscript: Transcript | null = transcript;
+    let curEdl: Edl = edl;
+    let activeStep = startStep;
+    const recorded: AutoEditChange[] = startStep <= 1 ? [] : [...autoEditChanges];
+    const maxSec = Math.max(0.5, project.sourceMedia.durationMs / 1000);
+
+    try {
+      // Step 1: Captions (skip if already generated).
+      if (startStep <= 1 && (!curTranscript || curTranscript.words.length === 0)) {
+        activeStep = 1;
+        setAutoEditStep(1);
+        setAutoEditStatus("Step 1 of 3 — Creating captions…");
+        const customWords = customWordsRaw
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const res = await fetch(`/api/projects/${id}/transcribe`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language, tier: "accurate", customWords, applyDictionary }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { jobId?: string; error?: string };
+        if (!res.ok || !body.jobId) {
+          throw new Error(body.error || "Could not create captions. Check your connection and retry.");
+        }
+        autoEditJobIdRef.current = body.jobId;
+        setTranscribeJob({ id: body.jobId, status: "running", percent: 5, stage: "Creating captions…", error: null });
+
+        while (true) {
+          if (autoEditAbortRef.current) return;
+          await new Promise((r) => setTimeout(r, 700));
+          const jr = await fetch(`/api/jobs/${body.jobId}`, { cache: "no-store" });
+          const jd = (await jr.json()) as { job: JobStatus };
+          setTranscribeJob(jd.job);
+          setAutoEditStatus(`Step 1 of 3 — ${jd.job.stage || "Creating captions…"} (${jd.job.percent}%)`);
+          if (jd.job.status === "done") break;
+          if (jd.job.status === "cancelled") {
+            autoEditAbortRef.current = true;
+            setAutoEditStatus("Cancelled. Earlier finished steps were kept.");
+            return;
+          }
+          if (jd.job.status === "error") {
+            throw new Error(jd.job.error || "Captioning failed.");
+          }
+        }
+        autoEditJobIdRef.current = null;
+        const freshRes = await fetch(`/api/projects/${id}`, { cache: "no-store" });
+        const fresh = (await freshRes.json()) as { transcript: Transcript | null; edl: Edl | null };
+        curTranscript = fresh.transcript;
+        if (fresh.edl) curEdl = fresh.edl;
+        setTranscript(curTranscript);
+        setEdl(curEdl);
+      }
+
+      if (autoEditAbortRef.current) return;
+
+      // Step 2: Remove long pauses & filler words cleanly (saved immediately so later errors keep this).
+      if (startStep <= 2 && curTranscript && curTranscript.words.length > 0) {
+        activeStep = 2;
+        setAutoEditStep(2);
+        setAutoEditStatus("Step 2 of 3 — Removing long pauses and filler words…");
+        const pauseCount = curTranscript.pauses.length;
+        const pauseCuts = curTranscript.pauses.map((p) => ({
+          from: p.startSec,
+          to: p.endSec,
+          reason: `Pause (${p.durationSec.toFixed(1)}s)`,
+          kind: "pause" as const,
+        }));
+        const fillerCount = curTranscript.words.filter((w) => w.kind === "filler" && !w.deleted).length;
+        const nextWords = curTranscript.words.map((w) =>
+          w.kind === "filler" ? { ...w, deleted: true } : w,
+        );
+        const nextSegs = buildSegmentsFromEdits(maxSec, nextWords, pauseCuts);
+        curTranscript = { ...curTranscript, words: nextWords };
+        curEdl = { ...curEdl, segments: nextSegs };
+
+        if (pauseCount > 0) {
+          recorded.push({
+            id: "ae-pauses",
+            kind: "pauses",
+            label: `Removed ${pauseCount} long pause${pauseCount === 1 ? "" : "s"}`,
+          });
+        }
+        if (fillerCount > 0) {
+          recorded.push({
+            id: "ae-fillers",
+            kind: "fillers",
+            label: `Removed ${fillerCount} filler word${fillerCount === 1 ? "" : "s"}`,
+          });
+        }
+        setTranscript(curTranscript);
+        setEdl(curEdl);
+        lastSavedRef.current = { transcript: curTranscript, edl: curEdl };
+        await flushSaveAsync();
+      }
+
+      if (autoEditAbortRef.current) return;
+
+      // Step 3: Caption style + word-anchored zooms, keyword callout, and end CTA (rules-first, never invents words).
+      if (startStep <= 3) {
+        activeStep = 3;
+        setAutoEditStep(3);
+        setAutoEditStatus("Step 3 of 3 — Picking caption style, zooms, callouts, and CTA…");
+        const styleByIntensity: Record<EdlIntensity, CaptionStyleId> = {
+          clean: "clean",
+          lively: "bold_pop",
+          punchy: "yellow_punch",
+        };
+        const prevStyle = curEdl.captionStyle;
+        const nextStyle = styleByIntensity[intensity];
+        if (nextStyle !== prevStyle) {
+          recorded.push({
+            id: "ae-style",
+            kind: "style",
+            prevStyle,
+            label: `Caption style → ${CAPTION_STYLE_PRESETS.find((p) => p.id === nextStyle)?.label ?? nextStyle}`,
+          });
+          curEdl = { ...curEdl, captionStyle: nextStyle, burnCaptions: true, intensity };
+        } else {
+          curEdl = { ...curEdl, intensity };
+        }
+        lastSavedRef.current = { transcript: curTranscript, edl: curEdl };
+        await flushSaveAsync();
+
+        if (curTranscript && curTranscript.words.length > 0) {
+          const dirRes = await fetch(`/api/projects/${id}/director`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ intensity, mode: "rules" }),
+          });
+          const dirData = (await dirRes.json().catch(() => ({}))) as { edl?: Edl; error?: string };
+          if (!dirRes.ok || !dirData.edl) {
+            throw new Error(dirData.error || "Could not apply zooms and callouts.");
+          }
+          const prevIds = new Set(curEdl.events.map((e) => e.id));
+          curEdl = dirData.edl;
+          for (const ev of curEdl.events) {
+            if (!prevIds.has(ev.id) && ev.enabled) {
+              const name =
+                ev.type === "cta"
+                  ? `${CTA_LABELS[ev.ctaKind]} CTA`
+                  : ev.type === "graphic"
+                    ? TEMPLATE_LABELS[ev.template]
+                    : ev.type.replace("_", " ");
+              recorded.push({ id: `ae-ev-${ev.id}`, kind: "event", eventId: ev.id, label: `${name}: ${ev.reason}` });
+            }
+          }
+        }
+        setEdl(curEdl);
+      }
+
+      setAutoEditChanges(recorded);
+      setAutoEditUndoneIds(new Set());
+      setAutoEditStep(4);
+      setAutoEditStatus(
+        recorded.length > 0
+          ? `Done! Applied ${recorded.length} change${recorded.length === 1 ? "" : "s"}. Review below or press Play.`
+          : "Done! No extra cuts or callouts were needed for this clip.",
+      );
+      seekOutput(0);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Auto edit stopped unexpectedly.";
+      setAutoEditError({ step: activeStep, message: msg });
+      setAutoEditChanges(recorded);
+      setAutoEditStatus("Earlier finished steps were saved. Fix the issue and retry.");
+    } finally {
+      autoEditJobIdRef.current = null;
+      setAutoEditRunning(false);
+    }
+  };
+
+  const undoAutoEditChange = (change: AutoEditChange) => {
+    if (!edl || !project?.sourceMedia) return;
+    const maxSec = Math.max(0.5, project.sourceMedia.durationMs / 1000);
+    if (change.kind === "pauses") {
+      const nextSegs = buildSegmentsFromEdits(maxSec, transcript?.words ?? [], []);
+      commitChange(transcript, { ...edl, segments: nextSegs });
+    } else if (change.kind === "fillers" && transcript) {
+      const nextWords = transcript.words.map((w) => (w.kind === "filler" ? { ...w, deleted: false } : w));
+      const nextSegs = buildSegmentsFromEdits(maxSec, nextWords, preservedPauseCuts(edl));
+      commitChange({ ...transcript, words: nextWords }, { ...edl, segments: nextSegs });
+    } else if (change.kind === "style") {
+      commitChange(transcript, { ...edl, captionStyle: change.prevStyle });
+    } else if (change.kind === "event") {
+      removeEvent(change.eventId);
+    }
+    setAutoEditUndoneIds((prev) => new Set([...prev, change.id]));
+  };
+
+  const undoAutoEditAll = () => {
+    if (!autoEditBefore) return;
+    commitChange(autoEditBefore.transcript, autoEditBefore.edl);
+    setAutoEditChanges([]);
+    setAutoEditUndoneIds(new Set());
+    setAutoEditBefore(null);
+    setAutoEditStep(0);
+    setAutoEditStatus("All Auto edit changes undone.");
   };
 
   // Reset playback span cursor whenever active segments change.
@@ -1918,69 +2184,176 @@ export default function EditPage() {
 
             {rightTab === "ai" ? (
               <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3 text-xs">
-                <div className="flex rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-0.5">
-                  {(["clean", "lively", "punchy"] as const).map((lvl) => (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={() => setIntensity(lvl)}
-                      className={`flex-1 rounded py-1 capitalize ${
-                        intensity === lvl ? "bg-[var(--stage-fg)] text-[var(--stage-bg)] font-medium" : "text-[var(--stage-muted)]"
-                      }`}
+                {/* One-button Auto edit card */}
+                <div className="space-y-2 rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[var(--stage-fg)]">Auto edit</span>
+                    <span className="text-[10px] text-[var(--stage-muted)]">Never invents words</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    <select
+                      aria-label="Auto edit language"
+                      value={language}
+                      onChange={(e) => {
+                        const next = e.target.value as CaptionLanguage;
+                        setLanguage(next);
+                        saveAutoEditPrefs(next, intensity);
+                      }}
+                      className="w-full rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-2 py-1 text-[11px]"
                     >
-                      {lvl}
+                      {LANGUAGE_OPTIONS.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] p-0.5">
+                      {(["clean", "lively", "punchy"] as const).map((lvl) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => {
+                            setIntensity(lvl);
+                            saveAutoEditPrefs(language, lvl);
+                          }}
+                          className={`flex-1 rounded py-1 capitalize ${
+                            intensity === lvl ? "bg-[var(--stage-fg)] text-[var(--stage-bg)] font-medium" : "text-[var(--stage-muted)]"
+                          }`}
+                        >
+                          {lvl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={autoEditRunning || aiBusy}
+                      onClick={() => void runAutoEdit(1)}
+                      className="flex-1 rounded bg-[var(--stage-fg)] px-3 py-2 font-semibold text-[var(--stage-bg)] disabled:opacity-40"
+                    >
+                      {autoEditRunning ? "Auto editing…" : "Auto edit"}
                     </button>
-                  ))}
+                    {autoEditRunning && (
+                      <button
+                        type="button"
+                        onClick={() => void cancelAutoEdit()}
+                        className="rounded border border-[var(--stage-line)] px-2.5 py-2 text-[11px]"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                  {autoEditStatus && (
+                    <p className="text-[11px] leading-snug text-[var(--stage-muted)]">{autoEditStatus}</p>
+                  )}
+                  {autoEditError && (
+                    <div className="space-y-1.5 rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] p-2">
+                      <p className="text-[11px] text-[var(--stage-fg)]">{autoEditError.message}</p>
+                      <button
+                        type="button"
+                        onClick={() => void runAutoEdit(autoEditError.step, true)}
+                        className="rounded bg-[var(--stage-fg)] px-2.5 py-1 text-[10px] font-medium text-[var(--stage-bg)]"
+                      >
+                        Retry step {autoEditError.step}
+                      </button>
+                    </div>
+                  )}
+                  {autoEditChanges.length > 0 && (
+                    <div className="space-y-1.5 border-t border-[var(--stage-line)] pt-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-[var(--stage-fg)]">
+                          Changes ({autoEditChanges.length})
+                        </span>
+                        {autoEditBefore && (
+                          <button
+                            type="button"
+                            onClick={undoAutoEditAll}
+                            className="text-[10px] underline text-[var(--stage-muted)] hover:text-[var(--stage-fg)]"
+                          >
+                            Undo all
+                          </button>
+                        )}
+                      </div>
+                      <ul className="max-h-36 space-y-1 overflow-y-auto">
+                        {autoEditChanges.map((ch) => {
+                          const undone = autoEditUndoneIds.has(ch.id);
+                          return (
+                            <li key={ch.id} className="flex items-start justify-between gap-2 text-[10px]">
+                              <span className={undone ? "line-through text-[var(--stage-muted)]/60" : "text-[var(--stage-muted)]"}>
+                                {ch.label}
+                              </span>
+                              {!undone && (
+                                <button
+                                  type="button"
+                                  onClick={() => undoAutoEditChange(ch)}
+                                  className="shrink-0 underline text-[var(--stage-fg)]"
+                                >
+                                  Undo
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    disabled={aiBusy || !transcript}
-                    onClick={() => void runDirector(undefined, "rules")}
-                    className="flex-1 rounded bg-[var(--stage-fg)] px-3 py-2 font-medium text-[var(--stage-bg)] disabled:opacity-40"
-                  >
-                    {aiBusy ? "Working…" : "Suggest edits"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={aiBusy || !transcript}
-                    title="Refine hook and key highlights automatically"
-                    onClick={() => void runDirector(undefined, "auto")}
-                    className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2.5 py-2 text-[11px] hover:border-[var(--stage-fg)] disabled:opacity-40"
-                  >
-                    Smart edit
-                  </button>
-                </div>
-
-                {aiMessage && (
-                  <p className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-2 text-[var(--stage-muted)]">
-                    {aiMessage}
-                  </p>
-                )}
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (chatInput.trim()) void runDirector(chatInput.trim());
-                  }}
-                  className="flex gap-1.5"
-                >
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder='e.g. "less zooming"'
-                    className="flex-1 rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1.5"
-                  />
-                  <button
-                    type="submit"
-                    disabled={aiBusy || !transcript}
-                    className="rounded border border-[var(--stage-line)] px-2.5 py-1.5 disabled:opacity-40"
-                  >
-                    Send
-                  </button>
-                </form>
+                {/* Fine-grained controls tucked under More */}
+                <details className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)]/50 p-2">
+                  <summary className="cursor-pointer select-none font-medium text-[var(--stage-muted)] hover:text-[var(--stage-fg)]">
+                    More controls
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        disabled={aiBusy || !transcript}
+                        onClick={() => void runDirector(undefined, "rules")}
+                        className="flex-1 rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-2.5 py-1.5 text-[11px] disabled:opacity-40"
+                      >
+                        {aiBusy ? "Working…" : "Suggest edits"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={aiBusy || !transcript}
+                        title="Refine hook and key highlights automatically"
+                        onClick={() => void runDirector(undefined, "auto")}
+                        className="rounded border border-[var(--stage-line)] bg-[var(--stage-surface)] px-2.5 py-1.5 text-[11px] hover:border-[var(--stage-fg)] disabled:opacity-40"
+                      >
+                        Smart edit
+                      </button>
+                    </div>
+                    {aiMessage && (
+                      <p className="rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] p-2 text-[var(--stage-muted)]">
+                        {aiMessage}
+                      </p>
+                    )}
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (chatInput.trim()) void runDirector(chatInput.trim());
+                      }}
+                      className="flex gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        placeholder='e.g. "less zooming"'
+                        className="flex-1 rounded border border-[var(--stage-line)] bg-[var(--stage-bg)] px-2 py-1.5"
+                      />
+                      <button
+                        type="submit"
+                        disabled={aiBusy || !transcript}
+                        className="rounded border border-[var(--stage-line)] px-2.5 py-1.5 disabled:opacity-40"
+                      >
+                        Send
+                      </button>
+                    </form>
+                  </div>
+                </details>
 
                 <div className="space-y-2 border-t border-[var(--stage-line)] pt-3">
                   <p className="font-medium text-[var(--stage-muted)]">

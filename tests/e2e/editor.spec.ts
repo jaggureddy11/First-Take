@@ -479,8 +479,23 @@ test.describe.serial("Stage 2 + Stage 4: auth isolation, editor & export verific
     await page.getByRole("button", { name: "Reset cuts" }).click();
     await expect(page.getByRole("button", { name: "Reset cuts" })).toBeDisabled();
 
-    // Apply Remove pauses + AI rules-first suggestions + chat command.
+    // Test one-button Auto edit (chains pauses + fillers + style + word-anchored zooms/callout/CTA, lists changes, undo per change & undo all).
+    await page.getByRole("button", { name: "Lively" }).click();
+    await page.getByRole("button", { name: "Auto edit", exact: true }).click();
+    await expect(page.getByText(/Changes \([1-9]/)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Removed 1 long pause/)).toBeVisible();
+    await expect(page.getByText(/Removed 1 filler word/)).toBeVisible();
+    // Remembered preference in localStorage.
+    const savedAutoPrefs = await page.evaluate(() => window.localStorage.getItem("firsttake:auto-edit-prefs:v1"));
+    expect(savedAutoPrefs).toContain('"intensity":"lively"');
+    // Undo all restores original clean state in one click.
+    await page.getByRole("button", { name: "Undo all" }).click();
+    await expect(page.getByRole("button", { name: "Remove fillers" })).toBeEnabled();
+    await page.getByRole("button", { name: /Yellow Punch/ }).click();
+
+    // Apply Remove pauses + AI rules-first suggestions + chat command (under More controls).
     await page.getByRole("button", { name: /Remove pauses/ }).click();
+    await page.getByText("More controls").click();
     await page.getByRole("button", { name: "Suggest edits" }).click();
     await expect(page.getByText(/Events \([1-9]/)).toBeVisible({ timeout: 10_000 });
     await page.getByPlaceholder(/less zooming/i).fill("less zooming");

@@ -5,13 +5,13 @@
 
 FROM node:26-bookworm-slim AS deps
 WORKDIR /app
-RUN corepack enable
+RUN npm install -g pnpm@10.30.1
 COPY package.json pnpm-lock.yaml .pnpmfile.cjs ./
 RUN pnpm install --frozen-lockfile
 
 FROM node:26-bookworm-slim AS builder
 WORKDIR /app
-RUN corepack enable
+RUN npm install -g pnpm@10.30.1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -38,6 +38,7 @@ ENV CHROME_PATH=/usr/bin/chromium
 ENV FIRSTTAKE_DATA_DIR=/data
 ENV FIRSTTAKE_MAX_EXPORTS=1
 ENV FIRSTTAKE_MAX_TRANSCRIBES=2
+ENV FIRSTTAKE_REQUIRE_SETUP_CODE=1
 
 COPY --from=builder --chown=firsttake:firsttake /app/package.json ./
 COPY --from=builder --chown=firsttake:firsttake /app/node_modules ./node_modules
